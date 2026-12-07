@@ -1,4 +1,10 @@
 export const labels = {
+  menu:['Menu','مېنو','منو'],
+  closeMenu:['Close menu','مېنو بنده کړه','بستن منو'],
+  workspaceNav:['Telegram','Telegram','تلگرام'],
+  publishingNav:['Publishing','خپرونه','انتشار'],
+  insightsNav:['Activity and reports','فعالیت او راپورونه','فعالیت و گزارش‌ها'],
+  systemNav:['System','سیستم','سیستم'],
   overview:['Overview','عمومي کتنه','نمای کلی'],
   channels:['Channels','چینلونه','کانال‌ها'],
   groups:['Groups','ډلې','گروه‌ها'],

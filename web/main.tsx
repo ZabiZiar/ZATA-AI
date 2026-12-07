@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import type {FormEvent,ReactNode} from 'react';
 import {createRoot} from 'react-dom/client';
 import type {Chat, Control, Post, Role} from '../src/core.ts';
@@ -20,9 +20,13 @@ type Dashboard = {
 };
 type Action = (payload:Record<string,unknown>,refresh?:boolean)=>Promise<{text?:string|null;id?:string}|null>;
 type T = (key:string)=>string;
-const sections = ['overview','channels','groups','agents','editor','calendar','scheduled','pending','moderation','analytics','activity','security','backup','health','usage','settings'] as const;
-type Section = typeof sections[number];
-const icons = ['◫','◉','◎','✧','◇','▦','◷','✓','⚑','▥','≡','⌁','▣','♡','◌','⚙'];
+const navigation = [
+  {label:'workspaceNav', items:[['overview','◫'],['channels','◉'],['groups','◎'],['agents','✧']]},
+  {label:'publishingNav', items:[['editor','◇'],['calendar','▦'],['scheduled','◷'],['pending','✓']]},
+  {label:'insightsNav', items:[['moderation','⚑'],['analytics','▥'],['activity','≡']]},
+  {label:'systemNav', items:[['security','⌁'],['backup','▣'],['health','♡'],['usage','◌'],['settings','⚙']]},
+] as const;
+type Section = (typeof navigation)[number]['items'][number][0];
 const dateText = (value:number|null) => value ? new Date(value*1000).toLocaleString() : '—';
 const dayText = (date:Date) => [date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
 const localInput = (value:number) => {
@@ -253,6 +257,35 @@ function Calendar({data,t,act,edit}:{data:Dashboard;t:T;act:Action;edit:(p:Post)
   </>);
 }
 
+function Navigation({current,t,role,go,refresh}:{current:Section;t:T;role:Role;go:(section:Section)=>void;refresh:()=>void}) {
+  const drawer=useRef<HTMLDialogElement>(null);
+  const [open,setOpen]=useState(false);
+  const close=()=>drawer.current?.close();
+  return <>
+    <button type="button" className="button menu-trigger" aria-haspopup="dialog" aria-controls="dashboard-menu" aria-expanded={open}
+      onClick={()=>{drawer.current?.showModal();setOpen(true)}}>
+      <span className="hamburger" aria-hidden="true"><i/><i/><i/></span>{t('menu')}
+    </button>
+    <dialog ref={drawer} id="dashboard-menu" className="drawer" aria-labelledby="dashboard-menu-title"
+      onClose={()=>setOpen(false)} onClick={event=>{if(event.target===event.currentTarget)close()}}>
+      <div className="drawer-frame">
+        <div className="drawer-top">
+          <div><h2 id="dashboard-menu-title">{t('menu')}</h2><span className="muted">{t(role)}</span></div>
+          <button type="button" className="button icon-button" aria-label={t('closeMenu')} onClick={close} autoFocus>×</button>
+        </div>
+        <nav className="drawer-nav" aria-label={t('handbook')}>
+          {navigation.map(({label,items})=><section className="nav-group" key={label}>
+            <h3>{t(label)}</h3>
+            <div>{items.map(([item,icon])=><button type="button" key={item} aria-current={current===item?'page':undefined}
+              onClick={()=>{close();if(item!==current)go(item)}}><span aria-hidden="true">{icon}</span>{t(item)}</button>)}</div>
+          </section>)}
+        </nav>
+        <div className="drawer-bottom"><button type="button" className="button flat" onClick={()=>{close();refresh()}}>{t('refresh')}</button></div>
+      </div>
+    </dialog>
+  </>;
+}
+
 function App() {
   const preferred = localStorage.getItem('zata-lang');
   const [lang,setLang] = useState<Lang>(preferred==='en'||preferred==='fa'?preferred:'ps');
@@ -264,8 +297,15 @@ function App() {
   const [page,setPage] = useState(0);
   const [post,setPost] = useState<Post|null>(null);
   const [busy,setBusy] = useState(false);
+  const heading=useRef<HTMLHeadingElement>(null);
   const t = (key:string)=>translate(lang,key);
-  const go = (next:Section)=>{if(next==='editor')setPost(null);setSection(next);setStatus('');window.scrollTo(0,0)};
+  const go = (next:Section)=>{
+    if(next==='editor')setPost(null);
+    setSection(next);
+    setStatus('');
+    window.scrollTo(0,0);
+    requestAnimationFrame(()=>heading.current?.focus({preventScroll:true}));
+  };
   const edit = (item:Post)=>{go('editor');setPost(item)};
   async function load(next=page) {
     try {const value=await request<Dashboard>('/api/overview?page='+next);setData(value);setPage(next)}
@@ -313,12 +353,25 @@ function App() {
   let view:ReactNode;
   switch(section){
     case 'overview': view=<>
-      <section className="hero"><div><span className="tag"><i className={isPaused?'dot stopped':'dot'}/>{t(isPaused?'paused':'running')}</span>
-        <h2>{t('handbook')}</h2><p>{t('mode')} · {t(data.state.mode)}</p></div>
-        <button className="button primary" onClick={()=>go('pending')}>{t('pending')} · {total('draft')}</button></section>
-      <div className="stats">{[['channels',data.chats.filter(c=>c.kind==='channel').length],
-        ['groups',data.chats.filter(c=>c.kind==='group').length],['published',total('published')],['scheduled',total('scheduled')]].map(([name,value])=>
-        <div className="panel stat" key={name}><span>{t(String(name))}</span><strong>{value}</strong></div>)}</div>
+      <section className="hero">
+        <div className="hero-content"><span className={'tag'+(isPaused?' stopped':'')}><i className={isPaused?'dot stopped':'dot'}/>{t(isPaused?'paused':'running')}</span>
+          <h2>{t('handbook')}</h2><p>{t('mode')} · {t(data.state.mode)}</p>
+          <div className="actions hero-actions">
+            <button className="button primary" onClick={()=>go('channels')}>{t('channels')}</button>
+            <button className="button flat" onClick={()=>go('pending')}>{t('pending')} <strong>{total('draft')}</strong></button>
+          </div>
+        </div>
+        <div className="hero-visual" aria-hidden="true"><span>↗</span></div>
+      </section>
+      <div className="stats">{([
+        ['channels','channels',data.chats.filter(c=>c.kind==='channel').length,'◉'],
+        ['groups','groups',data.chats.filter(c=>c.kind==='group').length,'◎'],
+        ['published','analytics',total('published'),'✓'],
+        ['scheduled','scheduled',total('scheduled'),'◷'],
+      ] as const).map(([name,target,value,icon])=>
+        <button type="button" className="panel stat" key={name} onClick={()=>go(target)}>
+          <span className="stat-icon" aria-hidden="true">{icon}</span><span className="stat-label">{t(name)}</span><strong>{value}</strong>
+        </button>)}</div>
       <div className="grid-panels">{panel(t('published'),<Chart t={t} items={data.daily.filter(d=>d.key==='published').map(d=>({label:d.day,value:d.value}))}/>)}
         {panel(t('activity'),recordRows(data.activity.slice(0,5)))}</div></>;break;
     case 'channels':case 'groups':view=<Chats key={section} data={data} kind={section==='channels'?'channel':'group'} t={t} act={act}/>;break;
@@ -344,13 +397,18 @@ function App() {
     </>);break;
   }
   return <div className="shell">
-    <aside className="sidebar"><div className="brand"><span className="logo" aria-hidden="true">Z</span><strong dir="ltr">ZATA <b>AI</b></strong></div>
-      <nav aria-label={t('handbook')}>{sections.map((item,i)=><button key={item} aria-current={section===item?'page':undefined} onClick={()=>go(item)}><span aria-hidden="true">{icons[i]}</span>{t(item)}</button>)}</nav>
-    </aside>
+    <header className="app-bar">
+      <div className="bar-content">
+        <div className="brand"><span className="logo" aria-hidden="true">Z</span><strong dir="ltr">ZATA <b>AI</b></strong></div>
+        <div className="bar-actions">
+          {isOwner&&<button className={'button emergency '+(isPaused?'':'danger')} disabled={busy}
+            onClick={()=>void act({action:'pause',paused:!isPaused})}>{t(isPaused?'resume':'stop')}</button>}
+          <Navigation current={section} t={t} role={data.role} go={go} refresh={()=>void load()}/>
+        </div>
+      </div>
+    </header>
     <main className="workspace">
-      <header className="top"><div><span className="muted">{t(data.role)}</span><h1>{t(section)}</h1></div>
-        <div className="actions">{locale}<button className="button flat" onClick={()=>void load()}>{t('refresh')}</button>
-          {isOwner&&<button className={'button '+(isPaused?'':'danger')} disabled={busy} onClick={()=>void act({action:'pause',paused:!isPaused})}>{t(isPaused?'resume':'stop')}</button>}</div></header>
+      <header className="page-heading"><h1 tabIndex={-1} ref={heading}>{t(section)}</h1></header>
       <div className="feed" aria-busy={busy}>{status&&<p className="notice" role="status">{t(status)}</p>}{view}
         {postPages&&<div className="actions"><button className="button" disabled={!page} onClick={()=>void load(page-1)}>{t('previous')}</button>
           <button className="button" disabled={data.posts.length<40||page>=50} onClick={()=>void load(page+1)}>{t('next')}</button></div>}</div>
