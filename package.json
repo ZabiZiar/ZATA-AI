@@ -1,0 +1,30 @@
+{
+  "name": "zata-ai",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "check": "tsc --noEmit",
+    "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "dev": "npm run build && wrangler dev",
+    "deploy": "npm run check && npm test && npm run build && wrangler deploy",
+    "test:ui": "node --test tests/dashboard.browser.mjs"
+  },
+  "dependencies": {
+    "fast-xml-parser": "^5.3.4",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261205.1",
+    "@tailwindcss/vite": "^4.1.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "playwright-core": "^1.65.2",
+    "tailwindcss": "^4.1.0",
+    "typescript": "^5.8.3",
+    "vite": "^7.0.0",
+    "wrangler": "4.171.1"
+  }
+}

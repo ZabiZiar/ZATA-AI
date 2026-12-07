@@ -1,0 +1,30 @@
+import type {Env} from './core.ts';
+
+export class TelegramError extends Error {
+  readonly code: number;
+  readonly retryAfter: number | null;
+  constructor(code: number, retryAfter: number | null = null) {
+    super('telegram_' + code);
+    this.code = code;
+    this.retryAfter = retryAfter;
+  }
+}
+
+export async function telegram<T = unknown>(env: Env, method: string, data: object = {}): Promise<T> {
+  if (!env.TELEGRAM_BOT_TOKEN || !/^[0-9]+:[A-Za-z0-9_-]+$/.test(env.TELEGRAM_BOT_TOKEN)) throw new TelegramError(401);
+  try {
+    const response = await fetch('https://api.telegram.org/bot' + env.TELEGRAM_BOT_TOKEN + '/' + method, {
+      method:'POST', redirect:'error', body:JSON.stringify(data), headers:{'content-type':'application/json'}, signal:AbortSignal.timeout(8000),
+    });
+    const result = await response.json<{ok:boolean; result:T; error_code?:number; parameters?:{retry_after?:number}}>();
+    if (!result.ok) throw new TelegramError(result.error_code ?? response.status, result.parameters?.retry_after ?? null);
+    return result.result;
+  } catch (error) {
+    if (error instanceof TelegramError) throw error;
+    // Suppress fetch errors containing the token and treat delivery as unknown.
+    throw new TelegramError(0);
+  }
+}
+
+export const send = (env: Env, chat: number | string, text: string, extra: object = {}) =>
+  telegram(env, 'sendMessage', {chat_id:chat, text:text.slice(0,4000), link_preview_options:{is_disabled:true}, ...extra});

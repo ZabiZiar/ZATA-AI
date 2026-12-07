@@ -1,0 +1,94 @@
+import {issueLink} from './auth.ts';
+import {approve} from './content.ts';
+import {audit, changed, control, day, json, now, postId, rate, readText, role, sameSecret, setPause} from './core.ts';
+import type {Env} from './core.ts';
+import {joinRequest, manageGroup, review} from './group.ts';
+import type {Join,Message,User} from './group.ts';
+import {send,telegram} from './telegram.ts';
+
+const help = '/dashboard · /status · /channels · /groups\n/schedule · /analytics · /pending · /security\n/backup · /pause · /resume · /settings · /help';
+type Update = {update_id:number; message?:Message; chat_join_request?:Join;
+  my_chat_member?:{chat:{id:number;type:string;title?:string};from:User;new_chat_member:{status:string}};
+  callback_query?:{id:string;from:User;message?:Message;data?:string}};
+
+async function adminCommand(env: Env, message: Message, command: string) {
+  const id = String(message.from?.id);
+  const permission = role(env,id);
+  if (!permission || String(message.chat.id) !== id || !await rate(env,'command:' + id,60,15)) return;
+  const reply = (text: string, extra?:object) => send(env,id,text,extra);
+  if (command === '/dashboard') {
+    const url = await issueLink(env,id);
+    await reply(url ? 'ZATA AI · Open dashboard within 2 minutes.' : 'Set PUBLIC_ORIGIN to enable dashboard links.',
+      url ? {reply_markup:{inline_keyboard:[[{text:'Open dashboard',url}]]}} : {});
+  } else if (command === '/pause' || command === '/resume') {
+    if (permission !== 'owner') return;
+    await setPause(env,id,command === '/pause');
+    await reply(command === '/pause' ? 'Emergency stop enabled.' : 'Automation resumed.');
+  } else if (command === '/status' || command === '/settings' || command === '/backup') {
+    const state = await control(env);
+    await reply(command === '/backup' ? 'D1 Time Travel · last confirmed portable export: ' + (state?.backup_at ? new Date(state.backup_at*1000).toISOString() : 'none') :
+      'Mode: ' + state?.mode + '\nEmergency stop: ' + (state?.paused ? 'ON' : 'off') + '\nLast cron: ' + (state?.heartbeat ? new Date(state.heartbeat*1000).toISOString() : 'none'));
+  } else if (command === '/groups' || command === '/channels') {
+    const rows = await env.DB.prepare('SELECT title,id FROM chats WHERE kind=? ORDER BY title LIMIT 20').bind(command === '/groups' ? 'group' : 'channel').all<{title:string;id:string}>();
+    await reply(rows.results.map(x=>x.title + ' · ' + x.id).join('\n') || 'No configured chats.');
+  } else if (command === '/pending') {
+    const draft = await env.DB.prepare("SELECT id,body FROM posts WHERE state='draft' ORDER BY updated DESC LIMIT 1").first<{id:string;body:string}>();
+    const pending = await env.DB.prepare("SELECT COUNT(*) n FROM moderation WHERE state='review'").first<number>('n');
+    const keyboard = permission === 'owner' && draft ? {reply_markup:{inline_keyboard:[[{text:'Approve scheduling',callback_data:'post:' + draft.id}]]}} : {};
+    await reply((draft ? draft.body : 'No drafts.') + '\n\nModeration reviews: ' + pending,keyboard);
+  } else if (command === '/schedule') {
+    const rows = await env.DB.prepare("SELECT due,body FROM posts WHERE state='scheduled' ORDER BY due LIMIT 5").all<{due:number;body:string}>();
+    await reply(rows.results.map(p=>new Date(p.due*1000).toISOString()+' · '+p.body.slice(0,100)).join('\n') || 'No scheduled posts.');
+  } else if (command === '/analytics') {
+    const rows = await env.DB.prepare('SELECT key,value FROM daily WHERE day=? ORDER BY key').bind(day()).all<{key:string;value:number}>();
+    await reply(rows.results.map(r=>r.key + ': ' + r.value).join('\n') || 'No recorded activity today.');
+  } else if (command === '/security') {
+    const rows = await env.DB.prepare('SELECT kind,detail FROM audit ORDER BY time DESC LIMIT 5').all<{kind:string;detail:string}>();
+    await reply(rows.results.map(r=>r.kind + ' · ' + r.detail).join('\n') || 'Security log is empty.');
+  } else if (command === '/help') {
+    await reply(help);
+  }
+}
+
+export async function webhook(request: Request,env: Env) {
+  const secret = env.TELEGRAM_WEBHOOK_SECRET;
+  const provided = request.headers.get('X-Telegram-Bot-Api-Secret-Token') || '';
+  if (!secret || secret.length < 32 || provided.length > 256 || !await sameSecret(secret,provided)) return json({error:'unauthorized'},401);
+  let update: Update;
+  try {
+    update = JSON.parse(await readText(request,80_000));
+    if (!Number.isSafeInteger(update?.update_id) || update.update_id < 0) return json({error:'invalid_update'},400);
+  } catch { return json({error:'invalid_update'},400); }
+  const saved = await env.DB.prepare('INSERT OR IGNORE INTO events VALUES(?,?)').bind(update.update_id,now()).run();
+  if (!changed(saved)) return json({ok:true,duplicate:true});
+  try {
+    const cb = update.callback_query;
+    const message = update.message;
+    if (cb) {
+      const actor = String(cb.from?.id);
+      if (role(env,actor) === 'owner' && cb.message?.chat.type === 'private' && String(cb.message.chat.id) === actor &&
+          await rate(env,'callback:' + actor,60,10)) {
+        const [action,id] = (cb.data || '').split(':');
+        const done = !!postId(id) && (action === 'post' ? await approve(env,actor,id) : action === 'join' ? await review(env,id,actor,'join_approve') : false);
+        await telegram(env,'answerCallbackQuery',{callback_query_id:cb.id,text:done ? 'Approved' : 'Unavailable'});
+      }
+    } else if (update.my_chat_member) {
+      const event = update.my_chat_member;
+      const actor = String(event.from?.id);
+      if (role(env,actor)==='owner' && event.new_chat_member?.status==='administrator' && ['channel','supergroup','group'].includes(event.chat?.type)) {
+        await send(env,actor,(event.chat.title||event.chat.type) + ' · ' + event.chat.id + '\n/dashboard');
+      }
+    } else if (message?.chat?.type === 'private' && role(env,String(message.from?.id)) === 'owner' &&
+      (message.photo?.length || message.document?.file_id) && await rate(env,'file-id:' + message.chat.id,60,6)) {
+      const file = message.document?.file_id || message.photo?.at(-1)?.file_id;
+      if (file) await send(env,message.chat.id,'Telegram file ID\n' + file);
+    } else if (message?.chat?.type === 'private' && typeof message.text === 'string') {
+      const [command,target] = message.text.split(/\s+/u)[0].split('@');
+      if (!target || target.toLowerCase() === env.TELEGRAM_BOT_USERNAME?.toLowerCase()) await adminCommand(env,message,command);
+    } else if (message?.chat?.type === 'group' || message?.chat?.type === 'supergroup') await manageGroup(env,message);
+    else if (update.chat_join_request?.chat) await joinRequest(env,update.chat_join_request);
+  } catch {
+    await audit(env,'system','update_error',String(update.update_id)).catch(() => {});
+  }
+  return json({ok:true});
+}
