@@ -61,8 +61,9 @@ async function deploy(origin,database,username,token,webhook) {
 try {
   const provision=process.argv[2]==='--deploy';
   const [address,database,username]=process.argv.slice(3);
+  const diagnose = process.argv[2]==='--diagnose';
   const identify = process.argv[2]==='--owner-id';
-  const origin = identify ? null : new URL(provision ? address : process.argv[2]);
+  const origin = identify || diagnose ? null : new URL(provision ? address : process.argv[2]);
   if (provision && (!/^https:\/\/zata-ai\.[a-z0-9-]+\.workers\.dev$/.test(origin?.origin||'') ||
     !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(database||'') ||
     !/^[a-z0-9_]+bot$/i.test(username||''))) throw new Error('Expected --deploy WORKER_URL DATABASE_ID BOT_USERNAME.');
@@ -80,7 +81,20 @@ try {
   }
   const me = await call('getMe',{});
   const current = await call('getWebhookInfo',{});
-  if (identify) {
+  if (diagnose) {
+    terminal.close();
+    const lastError = typeof current.last_error_message==='string' ? current.last_error_message.replace(/[\r\n]/g,' ').slice(0,300) : null;
+    console.log(JSON.stringify({bot:me.username,webhook:current.url,pending:current.pending_update_count,allowed_updates:current.allowed_updates,
+      last_error:lastError,last_error_at:current.last_error_date ? new Date(current.last_error_date*1000).toISOString() : null},null,2));
+    if (process.env.CLOUDFLARE_API_TOKEN) {
+      await local('npx',['--no-install','wrangler','d1','execute','DB','--remote','--command',
+        `SELECT
+          (SELECT COUNT(*) FROM events WHERE created>unixepoch()-1800) AS recent_updates,
+          (SELECT COALESCE(SUM(count),0) FROM rate WHERE key LIKE 'command:%' AND window>unixepoch()-1800) AS authorized_commands,
+          (SELECT COUNT(*) FROM auth WHERE kind='link' AND expires>unixepoch()-1800) AS dashboard_links,
+          (SELECT COUNT(*) FROM audit WHERE kind='update_error' AND time>unixepoch()-1800) AS update_errors`]);
+    }
+  } else if (identify) {
     if (current.url) throw new Error('Use owner discovery before registering a webhook on a dedicated bot.');
     const challenge = '/ownerid ' + randomBytes(12).toString('hex');
     process.stderr.write('Send this one-time command privately to @'+me.username+': '+challenge+'\n');
