@@ -4,11 +4,13 @@ import {audit, changed, control, day, json, now, postId, rate, readText, role, s
 import type {Env} from './core.ts';
 import {joinRequest, manageGroup, review} from './group.ts';
 import type {Join,Message,User} from './group.ts';
+import {channelMembership,ingestChannelPost} from './relay.ts';
+import type {ChannelEvent} from './relay.ts';
 import {send,telegram} from './telegram.ts';
 
 const help = '/dashboard · /status · /channels · /groups\n/schedule · /analytics · /pending · /security\n/backup · /pause · /resume · /settings · /help';
 type Update = {update_id:number; message?:Message; chat_join_request?:Join;
-  my_chat_member?:{chat:{id:number;type:string;title?:string};from:User;new_chat_member:{status:string}};
+  my_chat_member?:ChannelEvent; channel_post?:Parameters<typeof ingestChannelPost>[1];
   callback_query?:{id:string;from:User;message?:Message;data?:string}};
 
 async function adminCommand(env: Env, message: Message, command: string) {
@@ -53,7 +55,7 @@ async function adminCommand(env: Env, message: Message, command: string) {
   }
 }
 
-export async function webhook(request: Request,env: Env) {
+export async function webhook(request: Request,env: Env, onRelayQueued?:()=>void) {
   const secret = env.TELEGRAM_WEBHOOK_SECRET;
   const provided = request.headers.get('X-Telegram-Bot-Api-Secret-Token') || '';
   if (!secret || secret.length < 32 || provided.length > 256 || !await sameSecret(secret,provided)) return json({error:'unauthorized'},401);
@@ -78,9 +80,12 @@ export async function webhook(request: Request,env: Env) {
     } else if (update.my_chat_member) {
       const event = update.my_chat_member;
       const actor = String(event.from?.id);
-      if (role(env,actor)==='owner' && event.new_chat_member?.status==='administrator' && ['channel','supergroup','group'].includes(event.chat?.type)) {
+      if (event.chat?.type==='channel') await channelMembership(env,event);
+      if (role(env,actor)==='owner' && event.new_chat_member?.status==='administrator' && ['supergroup','group'].includes(event.chat?.type)) {
         await send(env,actor,(event.chat.title||event.chat.type) + ' · ' + event.chat.id + '\n/dashboard');
       }
+    } else if (update.channel_post) {
+      if (await ingestChannelPost(env,update.channel_post)) onRelayQueued?.();
     } else if (message?.chat?.type === 'private' && role(env,String(message.from?.id)) === 'owner' &&
       (message.photo?.length || message.document?.file_id) && await rate(env,'file-id:' + message.chat.id,60,6)) {
       const file = message.document?.file_id || message.photo?.at(-1)?.file_id;

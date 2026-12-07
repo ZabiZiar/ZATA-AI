@@ -39,3 +39,28 @@ For mobile-sized Chromium and RTL tests, run `npx playwright-core install chromi
 Explicit owner-configured timed flood restrictions are available in Semi-Autonomous and Autonomous modes. No automatic delete or permanent ban is implemented. There is no bulk messaging feature. Review a sourced draft for accuracy and publication rights before approval. Only public, same-host outbound feed URLs are eligible, and cross-domain redirects are rejected. JSON sources use the JSON Feed `items[].title` and `items[].url` format. There is no arbitrary webpage scraping or cross-source fact checking.
 
 One due post is dispatched per five-minute tick, subject to the channel interval. Any potentially successful operation with missing confirmation remains in review. The worker has independent research, publishing and observation tasks plus bounded retention. There is no guaranteed service uptime.
+
+## Telegram channel translation
+
+Promote ZATA AI to administrator in the source and destination while signed in as
+the configured Telegram owner. Give it posting permission only in the
+destination. Once those channels appear in the dashboard, open the destination
+and add an authorized **Telegram → Pashto** source. Enable per-channel
+auto-publishing and select Autonomous mode to publish translated posts without
+a separate approval. Semi-Autonomous mode creates drafts. Each source must
+permit translation and republication.
+
+The relay consumes new channel posts after registration, including captions as
+text. It excludes forwarded or protected posts, skips text longer than 1,800
+characters, preserves attribution, and does not republish source media. Posts
+without a usable translation stay queued or held. The destination posting
+interval, emergency hold, and translation budget still apply. Existing Webhooks
+need the channel_post update type.
+
+Use the temporary, already authorized deployment terminal to enable this
+feature on Workers Free. The deploy helper migrates D1, enables quota-limited
+Workers AI and registers the updated Webhook. It does not create channel routes.
+
+```bash
+node scripts/webhook.mjs --enable-relay WORKER_URL DATABASE_ID BOT_USERNAME
+```

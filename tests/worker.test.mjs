@@ -7,6 +7,7 @@ import worker from '../src/index.ts';
 import {aiText,approve,createPost,parseFeed,publishOne,researchOne} from '../src/content.ts';
 import {active,control,now,publicUrl,setMode,setPause} from '../src/core.ts';
 import {exchange,issueLink} from '../src/auth.ts';
+import {translateOne} from '../src/relay.ts';
 import {database,example} from './database.mjs';
 
 const origin='https://dashboard.example.com';
@@ -87,7 +88,7 @@ test('only approved due drafts publish, Telegram payload is plain text, concurre
   const env=fixture();
   const sends=context.mock.method(globalThis,'fetch',async(_url,opts)=>{
     const body=JSON.parse(opts.body);
-    assert.equal(body.chat_id,'-1001');
+    assert.equal(body.chat_id,-1001);
     assert.equal(body.parse_mode,undefined);
     assert.match(body.text,/publisher\.org/);
     return result({message_id:8});
@@ -203,4 +204,64 @@ test('owner-configured flood restrictions are temporary and a recovery lock stop
   env.RECOVERY_LOCK='true';
   assert.equal((await webhook(env,{update_id:88,message:message(21,'/status')})).status,503);
   assert.equal(telegram.mock.callCount(),called);
+});
+
+
+test('owner-approved Telegram channel routes translate and publish once with attribution',async context=>{
+  const env=fixture();
+  env.AI={async run(_model,input){
+    assert.match(input.messages[0].content,/Pashto/);
+    assert.match(input.messages[1].content,/Networking news/);
+    return {choices:[{message:{content:'د شبکې په اړه پښتو خبر.'}}]};
+  }};
+  const telegram=context.mock.method(globalThis,'fetch',async(_url,options)=>{
+    const body=JSON.parse(options.body);
+    assert.equal(body.chat_id,-2002);
+    assert.match(body.text,/https:\/\/t.me\/RoutingSource\/9/);
+    return result({message_id:12});
+  });
+  const actor={from:{id:21},chat:{id:-2001,type:'channel',title:'Routing source',username:'RoutingSource'}};
+  const source={...actor,new_chat_member:{status:'administrator',can_post_messages:false}};
+  const destination={...actor,chat:{id:-2002,type:'channel',title:'Pashto destination'},new_chat_member:{status:'administrator',can_post_messages:true}};
+  await webhook(env,{update_id:1,my_chat_member:source});
+  await webhook(env,{update_id:2,my_chat_member:destination});
+  assert.equal(env.DB.raw.prepare("SELECT kind FROM chats WHERE id='-2002'").get().kind,'channel');
+  env.DB.raw.exec("UPDATE chats SET auto_publish=1 WHERE id='-2002'");
+  await setMode(env,'21','auto');
+  const owner='__Host-zata='+await exchange(env,(await issueLink(env,'21')).split('=')[1]);
+  const payload={action:'telegram_route',source:'-2001',destination:'-2002',enabled:true};
+  assert.equal((await api(env,'/api/action',payload,owner)).status,400);
+  assert.equal((await api(env,'/api/action',{...payload,authorized:true},owner)).status,200);
+  assert.equal((await api(env,'/api/action',{...payload,source:'-2002',destination:'-2002',authorized:true},owner)).status,409);
+  const article={chat:actor.chat,message_id:9,text:'Networking news'};
+  await webhook(env,{update_id:3,channel_post:{...article,message_id:8,has_protected_content:true}});
+  await webhook(env,{update_id:4,channel_post:article});
+  await webhook(env,{update_id:5,channel_post:article});
+  assert.equal(env.DB.raw.prepare('SELECT COUNT(*) AS n FROM telegram_jobs').get().n,1);
+  await translateOne(env);
+  const post=env.DB.raw.prepare("SELECT body,source,state FROM posts WHERE chat='-2002'").get();
+  assert.match(post.body,/پښتو/);
+  assert.equal(post.state,'scheduled');
+  assert.equal((await api(env,'/api/action',{...payload,enabled:false},owner)).status,200);
+  await publishOne(env);
+  assert.equal(telegram.mock.callCount(),0);
+  assert.equal((await api(env,'/api/action',{...payload,authorized:true},owner)).status,200);
+  await Promise.all([publishOne(env),publishOne(env)]);
+  assert.equal(telegram.mock.callCount(),1);
+});
+
+test('Telegram relay keeps non-Pashto output pending and semi mode requires approval',async()=>{
+  const env=fixture();
+  const DB=env.DB.raw;
+  DB.exec("INSERT INTO telegram_channels(id,title,connected,can_post) VALUES('-1003','Source',1,0),('-1001','Destination',1,1); INSERT INTO telegram_routes(id,source_chat,destination) VALUES(1,'-1003','-1001'); UPDATE chats SET auto_publish=1 WHERE id='-1001'");
+  await webhook(env,{update_id:1,channel_post:{chat:{id:-1003,type:'channel'},message_id:1,text:'Hello world'}});
+  await translateOne(env);
+  assert.equal(DB.prepare('SELECT attempts FROM telegram_jobs').get().attempts,0);
+  env.AI={async run(){return {response:'English output'}}};
+  await translateOne(env);
+  assert.equal(DB.prepare('SELECT COUNT(*) AS n FROM posts').get().n,0);
+  DB.exec("UPDATE telegram_jobs SET next_try=0");
+  env.AI={async run(){return {response:'پښتو ژباړه'}}};
+  await translateOne(env);
+  assert.equal(DB.prepare('SELECT state FROM posts').get().state,'draft');
 });

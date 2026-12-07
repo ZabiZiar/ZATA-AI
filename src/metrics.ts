@@ -27,6 +27,7 @@ export async function maintenance(env: Env) {
     env.DB.prepare('DELETE FROM snapshots WHERE day<?').bind(day(horizon)),
     env.DB.prepare('DELETE FROM daily WHERE day<?').bind(day(horizon)),
     env.DB.prepare('DELETE FROM reports WHERE day<?').bind(day(horizon)),
+    env.DB.prepare('DELETE FROM telegram_jobs WHERE id IN (SELECT id FROM telegram_jobs WHERE updated<? LIMIT 100)').bind(horizon),
   ]);
 }
 

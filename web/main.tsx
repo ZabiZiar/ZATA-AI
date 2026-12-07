@@ -10,6 +10,9 @@ type Metric = {key:string;day:string;value:number};
 type Snapshot = {chat:string;day:string;members:number};
 type Dashboard = {
   role:Role; state:Control; chats:Chat[]; posts:Post[]; feeds:{id:number;channel:string;url:string;format:string}[];
+  telegramChannels?:{id:string;title:string;username:string|null;connected:number;can_post:number}[];
+  telegramRoutes?:{source_chat:string;destination:string;enabled:number}[];
+  telegramQueue?:{state:string;destination:string;value:number}[];
   counts:{state:string;value:number}[]; daily:Metric[]; snapshots:Snapshot[];
   activity:{time:number;kind:string;detail:string}[];
   moderation:{id:string;chat:string;member?:string;reason:string;state:string;created:number}[];
@@ -95,6 +98,7 @@ function Chats({data,kind,t,act}:{data:Dashboard;kind:'group'|'channel';t:T;act:
       <button className="button" onClick={async()=>{const out=await act({action:'discussion',chat:chat.id},false);setSummary(out?.text||t('aiUnavailable'))}}>{t('summary')}</button>
       {summary && <p className="copy" dir="auto">{summary}</p>}
     </>)}
+    {kind==='channel' && chat && <TelegramRoutes data={data} destination={chat.id} t={t} act={act}/>}
     {kind==='channel' && chat && panel(t('feed'),<>
       <div className="rows">{data.feeds.filter(f=>f.channel===chat.id).map(f=><div className="row" key={f.id}>
         <bdi>{f.url}</bdi>{owner && <button className="button" onClick={()=>void act({action:'feed_remove',feed:f.id})}>{t('remove')}</button>}</div>)}</div>
@@ -104,6 +108,33 @@ function Chats({data,kind,t,act}:{data:Dashboard;kind:'group'|'channel';t:T;act:
         <button className="button primary">{t('add')}</button></form>}
     </>)}
   </div>;
+}
+
+function TelegramRoutes({data,destination,t,act}:{data:Dashboard;destination:string;t:T;act:Action}) {
+  const channels=data.telegramChannels||[];
+  const routes=(data.telegramRoutes||[]).filter(route=>route.enabled && route.destination===destination);
+  const sources=channels.filter(channel=>channel.connected && channel.id!==destination && !routes.some(route=>route.source_chat===channel.id));
+  const queue=(data.telegramQueue||[]).filter(item=>item.destination===destination);
+  return panel(t('telegramRelay'),<>
+    <p className="muted">{t('telegramRelayHint')}</p>
+    <div className="rows">{routes.map(route=><div className="row" key={route.source_chat}>
+      <bdi>{channels.find(channel=>channel.id===route.source_chat)?.title||route.source_chat}</bdi>
+      {data.role==='owner' && <button className="button" onClick={()=>void act({
+        action:'telegram_route',source:route.source_chat,destination,enabled:false,
+      })}>{t('remove')}</button>}
+    </div>)}</div>
+    {queue.length>0 && <p className="muted">{queue.map(item=>t('relay_'+item.state)+': '+item.value).join(' · ')}</p>}
+    {data.role==='owner' && <form className="stack" onSubmit={event=>{
+      event.preventDefault();
+      const form=new FormData(event.currentTarget);
+      void act({action:'telegram_route',source:form.get('source'),destination,enabled:true,authorized:form.has('authorized')});
+    }}>
+      {field(t('telegramSource'),<select name="source" defaultValue="" required><option value="">—</option>
+        {sources.map(source=><option key={source.id} value={source.id}>{source.title}</option>)}</select>)}
+      <label className="check"><input name="authorized" type="checkbox" required/>{t('telegramRights')}</label>
+      <button className="button primary" disabled={!sources.length}>{t('add')}</button>
+    </form>}
+  </>);
 }
 
 function Editor({data,post,t,act,onSaved,agents=false}:{data:Dashboard;post:Post|null;t:T;act:Action;onSaved:()=>void;agents?:boolean}) {

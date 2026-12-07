@@ -23,7 +23,7 @@ async function local(command,args,input) {
   });
 }
 
-async function deploy(origin,database,username,token,webhook) {
+async function deploy(origin,database,username,token,webhook,relayEnabled) {
   if (!process.env.CLOUDFLARE_API_TOKEN || !/^[a-f0-9]{32}$/i.test(process.env.CLOUDFLARE_ACCOUNT_ID||'')) {
     throw new Error('Use the Codespaces Terminal where the Cloudflare token and account ID were exported.');
   }
@@ -37,13 +37,18 @@ async function deploy(origin,database,username,token,webhook) {
     const current=JSON.parse(readFileSync(path,'utf8'));
     if (current.name!==project.name || current.d1_databases?.[0]?.database_id!==database ||
       current.vars?.PUBLIC_ORIGIN!==origin.origin || current.vars?.TELEGRAM_BOT_USERNAME!==username ||
-      current.vars?.AI_ENABLED!=='false' || current.vars?.RECOVERY_LOCK!=='false') {
+      (!relayEnabled && current.vars?.AI_ENABLED!=='false') || current.vars?.RECOVERY_LOCK!=='false') {
       throw new Error('Existing wrangler.jsonc targets a different configuration. Inspect it before deploying.');
+    }
+    if (relayEnabled) {
+      current.vars.AI_ENABLED='true';
+      writeFileSync(path,JSON.stringify(current,null,2)+'\n');
     }
   } else {
     project.d1_databases[0].database_id=database;
     project.vars.PUBLIC_ORIGIN=origin.origin;
     project.vars.TELEGRAM_BOT_USERNAME=username;
+    if (relayEnabled) project.vars.AI_ENABLED='true';
     writeFileSync(path,JSON.stringify(project,null,2)+'\n',{flag:'wx'});
   }
   await local('npm',['run','check']);
@@ -59,7 +64,8 @@ async function deploy(origin,database,username,token,webhook) {
 }
 
 try {
-  const provision=process.argv[2]==='--deploy';
+  const relayEnabled=process.argv[2]==='--enable-relay';
+  const provision=relayEnabled || process.argv[2]==='--deploy';
   const [address,database,username]=process.argv.slice(3);
   const diagnose = process.argv[2]==='--diagnose';
   const identify = process.argv[2]==='--owner-id';
@@ -111,11 +117,11 @@ try {
     if (provision && me.username?.toLowerCase()!==username.toLowerCase()) throw new Error('The BotFather token belongs to a different bot.');
     const webhook = provision ? randomBytes(32).toString('hex') : await secret('Webhook secret (hidden): ');
     if (!/^[\w-]{32,256}$/.test(webhook)) throw new Error('Webhook secret format is invalid.');
-    if (provision) await deploy(origin,database,username,token,webhook);
+    if (provision) await deploy(origin,database,username,token,webhook,relayEnabled);
     await call('setWebhook',{url,secret_token:webhook,max_connections:4,
-      allowed_updates:['message','callback_query','chat_join_request','my_chat_member']});
+      allowed_updates:['message','callback_query','chat_join_request','my_chat_member','channel_post']});
     const info = await call('getWebhookInfo',{});
-    if (info.url!==url) throw new Error('Webhook confirmation mismatch.');
+    if (info.url!==url || (relayEnabled && !info.allowed_updates?.includes('channel_post'))) throw new Error('Webhook confirmation mismatch.');
     process.stdout.write('Verified webhook for @'+me.username+' at '+info.url+'\n');
   }
 } catch(error) {

@@ -3,6 +3,7 @@ import {active,audit,bounded,changed,chars,chatId,control,day,fields,hash,json,n
 import type {Env} from './core.ts';
 import {aiText,approve,createPost,normalizedPost} from './content.ts';
 import {review,summarizeDiscussion} from './group.ts';
+import {setRoute} from './relay.ts';
 import {telegram} from './telegram.ts';
 
 async function overview(env: Env, access: {role:string}, page: number) {
@@ -17,9 +18,12 @@ async function overview(env: Env, access: {role:string}, page: number) {
     env.DB.prepare('SELECT * FROM daily WHERE day>=? ORDER BY day,key LIMIT 500').bind(day(now()-30*86400)),
     env.DB.prepare(access.role === 'owner' ? 'SELECT * FROM moderation ORDER BY created DESC LIMIT 50' : 'SELECT id,chat,reason,state,created FROM moderation ORDER BY created DESC LIMIT 50'),
     env.DB.prepare('SELECT * FROM reports ORDER BY day DESC LIMIT 40'),
+    env.DB.prepare('SELECT id,title,username,connected,can_post FROM telegram_channels ORDER BY connected DESC,title LIMIT 100'),
+    env.DB.prepare('SELECT source_chat,destination,enabled FROM telegram_routes WHERE enabled=1 ORDER BY id LIMIT 20'),
+    env.DB.prepare("SELECT j.state, r.destination, COUNT(*) AS value FROM telegram_jobs j JOIN telegram_routes r ON r.id=j.route WHERE r.enabled=1 AND j.state IN ('pending','running','held') GROUP BY j.state,r.destination"),
   ]);
-  const [state,chats,feeds,posts,counts,activity,snapshots,daily,moderation,reports] = results.map(x=>x.results);
-  return json({role:access.role, state:state[0],chats,feeds,posts,counts,activity,snapshots,daily,moderation,reports,
+  const [state,chats,feeds,posts,counts,activity,snapshots,daily,moderation,reports,telegramChannels,telegramRoutes,telegramQueue] = results.map(x=>x.results);
+  return json({role:access.role, state:state[0],chats,feeds,posts,counts,activity,snapshots,daily,moderation,reports,telegramChannels,telegramRoutes,telegramQueue,
     ai:{enabled:env.AI_ENABLED==='true',callLimit:Math.min(20,Math.max(0,Number(env.AI_DAILY_CALLS)||0)),neurons:null},
     cloudflareUsage:null});
 }
@@ -172,6 +176,15 @@ export async function api(request: Request, env: Env, url: URL) {
       await env.DB.prepare('UPDATE control SET backup_at=? WHERE id=1').bind(now()).run();
       await audit(env,actor,'backup_confirm','Owner confirmed encrypted export');
       return json({ok:true});
+    case 'telegram_route': {
+      const source=chatId(body.source);
+      const destination=chatId(body.destination);
+      if (!source || !destination || typeof body.enabled!=='boolean') return invalid();
+      if (body.enabled && body.authorized!==true) return invalid();
+      if (!await setRoute(env,source,destination,body.enabled)) return conflict();
+      await audit(env,actor,body.enabled?'telegram_route_enabled':'telegram_route_disabled',source+' → '+destination);
+      return json({ok:true});
+    }
     case 'feed_remove':
       if (!Number.isSafeInteger(body.feed)) return invalid();
       await env.DB.prepare('DELETE FROM feeds WHERE id=?').bind(body.feed).run();
