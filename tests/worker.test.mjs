@@ -39,6 +39,27 @@ test('webhook secret, replay, and authorized Telegram commands',async context=>{
   assert.equal(telegram.mock.callCount(),1);
 });
 
+test('dashboard reply goes straight to Telegram with a valid one-time link',async context=>{
+  const env=fixture();
+  const fetchMock=context.mock.method(globalThis,'fetch',async()=>{throw new Error('outbound delivery unavailable')});
+  const denied = await webhook(env,{update_id:1,message:message(99,'/dashboard')});
+  assert.deepEqual(await denied.json(),{ok:true});
+  const update = {update_id:2,message:message(21,'/dashboard')};
+  const response = await webhook(env,update);
+  assert.equal(response.status,200);
+  assert.equal(response.headers.get('cache-control'),'no-store');
+  const reply = await response.json();
+  assert.equal(reply.method,'sendMessage');
+  assert.equal(reply.chat_id,21);
+  assert.equal(reply.link_preview_options.is_disabled,true);
+  const code = reply.text.match(/#login=([a-f0-9]{64})$/)?.[1];
+  assert.ok(code);
+  assert.equal((await api(env,'/api/login',{code})).status,200);
+  assert.equal((await api(env,'/api/login',{code})).status,401);
+  assert.deepEqual(await (await webhook(env,update)).json(),{ok:true,duplicate:true});
+  assert.equal(fetchMock.mock.callCount(),0);
+});
+
 test('one-time login, same-origin mutations, RBAC and emergency controls',async()=>{
   const env=fixture();
   const code = (await issueLink(env,'23')).split('=')[1];

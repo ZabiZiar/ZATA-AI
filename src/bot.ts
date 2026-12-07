@@ -18,8 +18,11 @@ async function adminCommand(env: Env, message: Message, command: string) {
   const reply = (text: string, extra?:object) => send(env,id,text,extra);
   if (command === '/dashboard') {
     const url = await issueLink(env,id);
-    await reply(url ? 'ZATA AI · Open dashboard within 2 minutes.' : 'Set PUBLIC_ORIGIN to enable dashboard links.',
-      url ? {reply_markup:{inline_keyboard:[[{text:'Open dashboard',url}]]}} : {});
+    // Telegram can deliver a private reply from the authenticated webhook response.
+    return json({method:'sendMessage',chat_id:message.chat.id,
+      text:url ? 'ZATA AI · Open dashboard within 2 minutes.\n' + url : 'Set PUBLIC_ORIGIN to enable dashboard links.',
+      link_preview_options:{is_disabled:true},
+    });
   } else if (command === '/pause' || command === '/resume') {
     if (permission !== 'owner') return;
     await setPause(env,id,command === '/pause');
@@ -84,7 +87,10 @@ export async function webhook(request: Request,env: Env) {
       if (file) await send(env,message.chat.id,'Telegram file ID\n' + file);
     } else if (message?.chat?.type === 'private' && typeof message.text === 'string') {
       const [command,target] = message.text.split(/\s+/u)[0].split('@');
-      if (!target || target.toLowerCase() === env.TELEGRAM_BOT_USERNAME?.toLowerCase()) await adminCommand(env,message,command);
+      if (!target || target.toLowerCase() === env.TELEGRAM_BOT_USERNAME?.toLowerCase()) {
+        const response = await adminCommand(env,message,command);
+        if (response) return response;
+      }
     } else if (message?.chat?.type === 'group' || message?.chat?.type === 'supergroup') await manageGroup(env,message);
     else if (update.chat_join_request?.chat) await joinRequest(env,update.chat_join_request);
   } catch {
