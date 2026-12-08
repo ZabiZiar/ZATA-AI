@@ -265,3 +265,41 @@ test('Telegram relay keeps non-Pashto output pending and semi mode requires appr
   await translateOne(env);
   assert.equal(DB.prepare('SELECT state FROM posts').get().state,'draft');
 });
+
+test('owner can recover missing Telegram sources and destinations without a membership event or posting',async context=>{
+  const env=fixture();
+  const owner='__Host-zata='+await exchange(env,(await issueLink(env,'21')).split('=')[1]);
+  const editor='__Host-zata='+await exchange(env,(await issueLink(env,'22')).split('=')[1]);
+  let actorStatus='creator';
+  let botStatus='administrator';
+  const calls=context.mock.method(globalThis,'fetch',async(url,options)=>{
+    const method=String(url).split('/').at(-1);
+    const input=JSON.parse(options.body);
+    if(method==='getChat') return result(input.chat_id==='@source_test'
+      ? {id:-10012345001,type:'channel',title:'Study Source',username:'source_test'}
+      : {id:-10012345002,type:'channel',title:'Study Destination'});
+    assert.equal(method,'getChatMember');
+    if(input.user_id===21) return result({status:actorStatus});
+    assert.equal(input.user_id,123);
+    return result({status:botStatus,can_post_messages:input.chat_id===-10012345002});
+  });
+  const connect=(reference,cookie=owner)=>api(env,'/api/action',{action:'telegram_connect',reference},cookie);
+  assert.equal((await connect('@source_test',editor)).status,403);
+  assert.equal((await connect('https://t.me/+invite')).status,422);
+  assert.equal(calls.mock.callCount(),0);
+  actorStatus='member';
+  assert.equal((await (await connect('@source_test')).json()).error,'telegram_owner_not_admin');
+  assert.equal(env.DB.raw.prepare("SELECT id FROM telegram_channels WHERE id='-10012345001'").get(),undefined);
+  actorStatus='creator';
+  assert.equal((await connect('https://t.me/source_test')).status,200);
+  assert.equal((await connect('-10012345002')).status,200);
+  assert.equal(env.DB.raw.prepare("SELECT can_post FROM telegram_channels WHERE id='-10012345001'").get().can_post,0);
+  assert.equal(env.DB.raw.prepare("SELECT auto_publish FROM chats WHERE id='-10012345002'").get().auto_publish,0);
+  assert.equal((await api(env,'/api/action',{
+    action:'telegram_route',source:'-10012345001',destination:'-10012345002',enabled:true,authorized:true,
+  },owner)).status,200);
+  botStatus='left';
+  assert.equal((await (await connect('@source_test')).json()).error,'telegram_bot_not_admin');
+  assert.equal(env.DB.raw.prepare("SELECT connected FROM telegram_channels WHERE id='-10012345001'").get().connected,0);
+  assert.ok(calls.mock.calls.every(call=>/\/getChat(?:Member)?$/.test(String(call.arguments[0]))));
+});

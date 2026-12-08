@@ -9,7 +9,9 @@ import {chromium} from 'playwright-core';
 test('dashboard works on Android-sized viewport, switches RTL and themes, and submits emergency stop',async()=>{
   let authorized=false;
   let paused=0;
-  const state={role:'owner',state:{mode:'semi',paused:0,heartbeat:null,backup_at:null},chats:[],posts:[],feeds:[],counts:[],daily:[],snapshots:[],activity:[],moderation:[],reports:[],ai:{enabled:false,callLimit:20,neurons:null},cloudflareUsage:null};
+  let connected=false;
+  let checkedReference=null;
+  const state={role:'owner',state:{mode:'semi',paused:0,heartbeat:null,backup_at:null},chats:[{id:'-10012345002',kind:'channel',title:'Study Destination',language:'ps',frequency:3600,auto_publish:0}],posts:[],feeds:[],counts:[],daily:[],snapshots:[],activity:[],moderation:[],reports:[],ai:{enabled:false,callLimit:20,neurons:null},cloudflareUsage:null};
   const server=createServer(async(req,res)=>{
     const path=new URL(req.url,'http://localhost').pathname;
     if(path.startsWith('/api/')){
@@ -24,9 +26,10 @@ test('dashboard works on Android-sized viewport, switches RTL and themes, and su
         for await(const piece of req)pieces.push(piece);
         const body=JSON.parse(Buffer.concat(pieces).toString());
         if(body.action==='pause')paused=Number(body.paused);
+        if(body.action==='telegram_connect'){checkedReference=body.reference;connected=true;}
         return void res.end('{"ok":true}');
       }
-      return void res.end(JSON.stringify({...state,state:{...state.state,paused}}));
+      return void res.end(JSON.stringify({...state,telegramChannels:[{id:'-10012345002',title:'Study Destination',connected:1,can_post:1},...(connected?[{id:'-10012345001',title:'Study Source',connected:1,can_post:0}]:[])],state:{...state.state,paused}}));
     }
     try{
       const file=path==='/'?'index.html':path.slice(1);
@@ -80,6 +83,20 @@ test('dashboard works on Android-sized viewport, switches RTL and themes, and su
     await drawer.waitFor({state:'hidden'});
     await page.getByLabel('Post text').fill('IPv6 learning notes');
     assert.equal(await page.locator('.telegram-preview').innerText(),'IPv6 learning notes');
+    await menu.click();
+    await drawer.getByRole('button',{name:'Channels',exact:true}).click();
+    await drawer.waitFor({state:'hidden'});
+    await page.getByRole('textbox',{name:/public t.me link/}).fill('@source_test');
+    await page.getByRole('button',{name:'Check and connect'}).click();
+    await page.getByText('Source only',{exact:true}).waitFor();
+    assert.equal(checkedReference,'@source_test');
+    await page.getByRole('button',{name:/Study Destination/}).click();
+    await page.getByText(/Translation is off because Workers AI/).waitFor();
+    assert.equal(await page.getByRole('option',{name:'Study Source'}).count(),1);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),360);
+    await menu.click();
+    await drawer.getByRole('button',{name:'Content editor'}).click();
+    await drawer.waitFor({state:'hidden'});
     await page.setViewportSize({width:1280,height:800});
     await menu.click();
     const settings=drawer.getByRole('button',{name:'Settings',exact:true});

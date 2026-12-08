@@ -3,7 +3,7 @@ import {active,audit,bounded,changed,chars,chatId,control,day,fields,hash,json,n
 import type {Env} from './core.ts';
 import {aiText,approve,createPost,normalizedPost} from './content.ts';
 import {review,summarizeDiscussion} from './group.ts';
-import {setRoute} from './relay.ts';
+import {connectChannel,setRoute} from './relay.ts';
 import {telegram} from './telegram.ts';
 
 async function overview(env: Env, access: {role:string}, page: number) {
@@ -176,6 +176,12 @@ export async function api(request: Request, env: Env, url: URL) {
       await env.DB.prepare('UPDATE control SET backup_at=? WHERE id=1').bind(now()).run();
       await audit(env,actor,'backup_confirm','Owner confirmed encrypted export');
       return json({ok:true});
+    case 'telegram_connect': {
+      const reference=chars(body.reference,120);
+      if (!reference) return invalid();
+      const error=await connectChannel(env,actor,reference);
+      return error ? json({error},422) : json({ok:true});
+    }
     case 'telegram_route': {
       const source=chatId(body.source);
       const destination=chatId(body.destination);
