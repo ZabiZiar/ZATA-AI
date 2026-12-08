@@ -77,6 +77,7 @@ function Chats({data,kind,t,act}:{data:Dashboard;kind:'group'|'channel';t:T;act:
     {panel(t(kind==='group'?'groups':'channels'),<><div className="rows">{chats.map(c=><button key={c.id} className="row choice" aria-pressed={selected===c.id}
       onClick={()=>{select(c.id);setSummary('')}}><strong>{c.title}</strong><bdi>{c.id}</bdi></button>)}</div>{!chats.length && empty(t)}
       {owner && selected && <button className="button flat" onClick={()=>select('')}>{t('add')}</button>}</>)}
+    {kind==='channel' && owner && <TelegramConnect data={data} t={t} act={act}/>}
     {owner && panel(chat?.title || t('add'),<form className="stack" onSubmit={save} key={selected}>
       {field(t('chatId'),<input name="id" dir="ltr" pattern="-[0-9]+" required readOnly={!!chat} defaultValue={chat?.id}/>)}
       {field(t('title'),textInput('title',chat?.title,'text',true))}
@@ -114,13 +115,49 @@ function Chats({data,kind,t,act}:{data:Dashboard;kind:'group'|'channel';t:T;act:
   </div>;
 }
 
+function TelegramConnect({data,t,act}:{data:Dashboard;t:T;act:Action}) {
+  const [checking,setChecking]=useState(false);
+  const [reference,setReference]=useState('');
+  const listed=(data.telegramChannels||[]);
+  async function submit(event:FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (checking || !reference.trim()) return;
+    setChecking(true);
+    try {
+      const result=await act({action:'telegram_connect',reference:reference.trim()});
+      if (result) setReference('');
+    } finally {setChecking(false);}
+  }
+  return panel(t('telegramConnect'),<>
+    <p className="muted">{t('telegramConnectHint')}</p>
+    <form className="stack" onSubmit={submit}>
+      {field(t('telegramReference'),<input name="reference" dir="ltr" value={reference} onChange={event=>setReference(event.target.value)}
+        placeholder="@channel" maxLength={120} autoCapitalize="none" required/>)}
+      <button className="button primary" disabled={checking||!reference.trim()}>{t(checking?'loading':'telegramCheck')}</button>
+    </form>
+    <div className="rows">{listed.map(channel=><div className="row" key={channel.id}>
+      <bdi>{channel.title}</bdi><span>{t(!channel.connected?'telegramDisconnected':channel.can_post?'telegramCanPost':'telegramReadOnly')}</span>
+    </div>)}</div>
+  </>);
+}
+
 function TelegramRoutes({data,destination,t,act}:{data:Dashboard;destination:string;t:T;act:Action}) {
   const channels=data.telegramChannels||[];
   const routes=(data.telegramRoutes||[]).filter(route=>route.enabled && route.destination===destination);
-  const sources=channels.filter(channel=>channel.connected && channel.id!==destination && !routes.some(route=>route.source_chat===channel.id));
+  const activeRoutes=(data.telegramRoutes||[]).filter(route=>route.enabled);
+  const destinationReady=channels.some(channel=>channel.id===destination && channel.connected && channel.can_post);
+  const sources=channels.filter(channel=>channel.connected && channel.id!==destination &&
+    !routes.some(route=>route.source_chat===channel.id) && !activeRoutes.some(route=>route.destination===channel.id));
+  const auto=data.chats.some(chat=>chat.id===destination && chat.auto_publish);
+  const status=!destinationReady?'telegramDestinationMissing':
+    !data.ai.enabled||!data.ai.callLimit?'telegramAiOff':
+    data.state.paused||!['semi','auto'].includes(data.state.mode)?'telegramPaused':
+    data.state.mode==='auto'&&auto?'telegramAutoReady':'telegramDraftOnly';
   const queue=(data.telegramQueue||[]).filter(item=>item.destination===destination);
   return panel(t('telegramRelay'),<>
     <p className="muted">{t('telegramRelayHint')}</p>
+    <p>{t(status)}</p>
+    {!sources.length && !routes.length && <p className="muted">{t('telegramNoSource')}</p>}
     <div className="rows">{routes.map(route=><div className="row" key={route.source_chat}>
       <bdi>{channels.find(channel=>channel.id===route.source_chat)?.title||route.source_chat}</bdi>
       {data.role==='owner' && <button className="button" onClick={()=>void act({
@@ -130,13 +167,14 @@ function TelegramRoutes({data,destination,t,act}:{data:Dashboard;destination:str
     {queue.length>0 && <p className="muted">{queue.map(item=>t('relay_'+item.state)+': '+item.value).join(' · ')}</p>}
     {data.role==='owner' && <form className="stack" onSubmit={event=>{
       event.preventDefault();
+      if (!destinationReady) return;
       const form=new FormData(event.currentTarget);
       void act({action:'telegram_route',source:form.get('source'),destination,enabled:true,authorized:form.has('authorized')});
     }}>
       {field(t('telegramSource'),<select name="source" defaultValue="" required><option value="">—</option>
         {sources.map(source=><option key={source.id} value={source.id}>{source.title}</option>)}</select>)}
       <label className="check"><input name="authorized" type="checkbox" required/>{t('telegramRights')}</label>
-      <button className="button primary" disabled={!sources.length}>{t('add')}</button>
+      <button className="button primary" disabled={!sources.length||!destinationReady}>{t('add')}</button>
     </form>}
   </>);
 }
@@ -329,8 +367,13 @@ function App() {
     if(busy)return null;
     setBusy(true);
     try{const result=await request<{text?:string|null;id?:string}>('/api/action',payload);if(refresh){setStatus('saved');await load()}return result}
-    catch{setStatus('requestFailed');return null}
-    finally{setBusy(false)}
+    catch(error){
+      const key=error instanceof Error?error.message:'';
+      setStatus(payload.action==='telegram_connect' && [
+        'telegram_channel_reference','telegram_owner_not_admin','telegram_bot_not_admin','telegram_permissions','telegram_check_failed',
+      ].includes(key)?key:'requestFailed');
+      return null;
+    } finally{setBusy(false)}
   };
   const locale = <div className="actions">
     <label className="sr-only" htmlFor="ui-language">{t('language')}</label>

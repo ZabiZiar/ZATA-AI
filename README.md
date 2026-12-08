@@ -44,7 +44,10 @@ One due post is dispatched per five-minute tick, subject to the channel interval
 
 Promote ZATA AI to administrator in the source and destination while signed in as
 the configured Telegram owner. Give it posting permission only in the
-destination. Once those channels appear in the dashboard, open the destination
+destination. If a channel is missing in the dashboard, use **Channels → Connect
+a Telegram channel** with a public handle/link or the numeric private channel ID.
+This checks both admin roles without sending or publishing anything. Once those
+channels appear in the dashboard, open the destination
 and add an authorized **Telegram → Pashto** source. Enable per-channel
 auto-publishing and select Autonomous mode to publish translated posts without
 a separate approval. Semi-Autonomous mode creates drafts. Each source must

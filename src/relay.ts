@@ -2,6 +2,7 @@ import {active,audit,changed,control,fields,now,role} from './core.ts';
 import type {Env} from './core.ts';
 import {aiText,createPost} from './content.ts';
 import type {Message,User} from './group.ts';
+import {telegram,TelegramError} from './telegram.ts';
 
 export type ChannelEvent = {
   chat: {id:number;type:string;title?:string;username?:string};
@@ -31,6 +32,35 @@ export async function channelMembership(env:Env, event:ChannelEvent) {
   if (canPost) await env.DB.prepare(`INSERT INTO chats(id,kind,title) SELECT ?,'channel',?
     WHERE (SELECT COUNT(*) FROM chats)<25 ON CONFLICT(id) DO NOTHING`).bind(id,title).run();
   await audit(env,'system',connected?'telegram_channel_connected':'telegram_channel_disconnected',id);
+}
+
+type Member = {status:string;can_post_messages?:boolean};
+type ChannelLookup = ChannelEvent['chat'] & {has_protected_content?:boolean};
+export async function connectChannel(env:Env, actor:string, reference:string) {
+  if (role(env,actor)!=='owner' || !Number.isSafeInteger(Number(actor))) return 'owner_required';
+  const handle=/^(?:@|https:\/\/t\.me\/)([A-Za-z][A-Za-z0-9_]{3,31})\/?$/i.exec(reference);
+  const address=handle?'@'+handle[1]:/^-100[0-9]{4,15}$/.test(reference) && Number.isSafeInteger(Number(reference))?reference:null;
+  if (!address) return 'telegram_channel_reference';
+  try {
+    const chat=await telegram<ChannelLookup>(env,'getChat',{chat_id:address});
+    if (chat.type!=='channel' || !Number.isSafeInteger(chat.id) || chat.id>=0) return 'telegram_channel_reference';
+    const botId=Number(env.TELEGRAM_BOT_TOKEN?.split(':',1)[0]);
+    if (!Number.isSafeInteger(botId) || botId<=0) return 'telegram_check_failed';
+    const input={chat_id:chat.id};
+    const [bot,owner]=await Promise.all([
+      telegram<Member>(env,'getChatMember',{...input,user_id:botId}),
+      telegram<Member>(env,'getChatMember',{...input,user_id:Number(actor)}),
+    ]);
+    if (!['administrator','creator'].includes(owner.status)) return 'telegram_owner_not_admin';
+    if (bot.status!=='administrator') {
+      await channelMembership(env,{chat,from:{id:Number(actor)},new_chat_member:bot});
+      return 'telegram_bot_not_admin';
+    }
+    await channelMembership(env,{chat,from:{id:Number(actor)},new_chat_member:bot});
+    return null;
+  } catch (error) {
+    return error instanceof TelegramError && [400,403].includes(error.code) ? 'telegram_permissions' : 'telegram_check_failed';
+  }
 }
 
 export async function setRoute(env:Env, source:string, destination:string, enabled:boolean) {
