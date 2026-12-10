@@ -17,8 +17,9 @@ export async function telegram<T = unknown>(env: Env, method: string, data: obje
   const body = address!==null && Number.isSafeInteger(address) ? {...data,chat_id:address} : data;
   try {
     const response = await fetch('https://api.telegram.org/bot' + env.TELEGRAM_BOT_TOKEN + '/' + method, {
-      method:'POST', redirect:'error', body:JSON.stringify(body), headers:{'content-type':'application/json'}, signal:AbortSignal.timeout(timeout),
+      method:'POST', redirect:'manual', body:JSON.stringify(body), headers:{'content-type':'application/json'}, signal:AbortSignal.timeout(timeout),
     });
+    if (response.status >= 300 && response.status < 400) throw new TelegramError(response.status);
     const result = await response.json<{ok:boolean; result:T; error_code?:number; parameters?:{retry_after?:number}}>()
       .catch(() => { throw new TelegramError(response.ok ? 0 : response.status); });
     if (!result.ok) throw new TelegramError(result.error_code ?? response.status, result.parameters?.retry_after ?? null);

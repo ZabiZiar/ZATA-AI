@@ -142,7 +142,7 @@ export async function researchOne(env: Env) {
   const origin = publicUrl(feed.url);
   if (!origin || !chat) return;
   try {
-    const response = await fetch(origin,{redirect:'error',signal:AbortSignal.timeout(4500),headers:{accept:feed.format==='json' ? 'application/feed+json, application/json' : 'application/rss+xml, application/atom+xml, application/xml, text/xml'}});
+    const response = await fetch(origin,{redirect:'manual',signal:AbortSignal.timeout(4500),headers:{accept:feed.format==='json' ? 'application/feed+json, application/json' : 'application/rss+xml, application/atom+xml, application/xml, text/xml'}});
     if (!response.ok) throw new Error('feed_status');
     const entries = parseFeed(await readText(response,96_000),feed.format);
     const keywords = fields(chat.keywords);

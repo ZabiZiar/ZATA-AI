@@ -1,3 +1,4 @@
+import {telegram} from '../src/telegram.ts';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {mkdtemp,rm} from 'node:fs/promises';
@@ -154,7 +155,7 @@ test('source parsing and verification enforce approved hosts and no auto-publish
   await researchOne(env);
   assert.equal(env.DB.raw.prepare('SELECT state,source FROM posts').get().state,'draft');
   assert.equal(env.DB.raw.prepare('SELECT source FROM posts').get().source,'https://publisher.org/story');
-  assert.equal(fetchMock.mock.calls[0].arguments[1].redirect,'error');
+  assert.equal(fetchMock.mock.calls[0].arguments[1].redirect,'manual');
 });
 
 test('group detects links, exempts actual administrators before temporary restriction, and never deletes messages',async context=>{
@@ -510,4 +511,12 @@ test('owner forwards publish automatically from the webhook and the cron does no
   await Promise.all([publishOne(env),...background]);
   assert.deepEqual(sent,[{method:'sendPhoto',chat_id:-1001,photo,caption:'د شبکې پښتو خبر'}]);
   assert.equal(DB.prepare('SELECT state FROM posts').get().state,'published');
+});
+
+test('Telegram uses Workers-compatible manual redirects and rejects redirects without following them',async context=>{
+  const env=fixture();
+  const outbound=context.mock.method(globalThis,'fetch',async()=>new Response(null,{status:302,headers:{location:'https://example.org/'}}));
+  await assert.rejects(telegram(env,'sendPhoto',{chat_id:-1001,photo:'test'}),/telegram_302/);
+  assert.equal(outbound.mock.callCount(),1);
+  assert.equal(outbound.mock.calls[0].arguments[1].redirect,'manual');
 });
