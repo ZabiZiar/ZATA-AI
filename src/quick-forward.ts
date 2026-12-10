@@ -47,7 +47,7 @@ export async function setForwardDestination(env:Env, owner:number, reference:nul
     : 'اتومات Forward خپرول بند شول. پاتې پوسټونه د مسودې په توګه ساتل شوي.');
 }
 
-export async function pickForwardDestination(env:Env, message:Message) {
+export async function pickForwardDestination(env:Env, message:Message, onQueued?:(id:string)=>void) {
   const owner=message.chat.id;
   if (!await rate(env,'forward:'+owner,60,6)) return privateReply(owner,'لږ تم شه، بیا پوسټ Forward کړه.');
   const post=forwardedPost(message);
@@ -57,7 +57,7 @@ export async function pickForwardDestination(env:Env, message:Message) {
     return privateReply(owner,'دا کار اوس ځنډول شوی دی. د ډشبورډ امستنې وګوره.');
   }
   if (state?.forward_chat && state.mode!=='manual') {
-    return translateForward(env,message,state.forward_chat,true);
+    return translateForward(env,message,state.forward_chat,true,onQueued);
   }
   const channels=await env.DB.prepare("SELECT id,title FROM chats WHERE kind='channel' ORDER BY title LIMIT 25").all<{id:string;title:string}>();
   if (!channels.results.length) return privateReply(owner,'لومړی د ډشبورډ له لارې خپل د خپرولو چینل ونښلوه.');
@@ -77,7 +77,7 @@ export async function translateSelectedForward(env:Env, choice:Message, referenc
   return translateForward(env,message,destination,false);
 }
 
-async function translateForward(env:Env, message:Message, destination:string, automatic:boolean) {
+async function translateForward(env:Env, message:Message, destination:string, automatic:boolean, onQueued?:(id:string)=>void) {
   const owner=message.chat.id;
   const post=forwardedPost(message);
   if (!post) return privateReply(owner,message.media_group_id ? albumMessage : unsupportedMessage);
@@ -105,7 +105,10 @@ async function translateForward(env:Env, message:Message, destination:string, au
     ? 'پوسټ په کتار کې داخل نه شو. ښايي مخکې ثبت شوی وي یا د خپرولو اجازه بدله شوې وي.'
     : 'دغه پوسټ له مخکې په دې چینل کې ثبت شوی دی.');
   await audit(env,String(owner),scheduled?'forward_scheduled':'forward_draft',id);
-  if (scheduled) return privateReply(owner,'پوسټ د اتومات خپرولو کتار ته داخل شو · '+channel.title);
+  if (scheduled) {
+    onQueued?.(id);
+    return privateReply(owner,'پوسټ د اتومات خپرولو کتار ته داخل شو · '+channel.title);
+  }
   const preview=postText({body:translated,source:link,media:media?.id??null});
   const reply_markup={inline_keyboard:[[{text:'خپور یې کړه',callback_data:'post:'+id}]]};
   const destinationLabel='مقصد: '+channel.title;

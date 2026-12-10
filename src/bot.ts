@@ -59,7 +59,7 @@ async function adminCommand(env: Env, message: Message, command: string) {
   }
 }
 
-export async function webhook(request: Request,env: Env, onRelayQueued?:()=>void) {
+export async function webhook(request: Request,env: Env, onRelayQueued?:()=>void, onForwardQueued?:(id:string)=>void) {
   const secret = env.TELEGRAM_WEBHOOK_SECRET;
   const provided = request.headers.get('X-Telegram-Bot-Api-Secret-Token') || '';
   if (!secret || secret.length < 32 || provided.length > 256 || !await sameSecret(secret,provided)) return json({error:'unauthorized'},401);
@@ -97,7 +97,7 @@ export async function webhook(request: Request,env: Env, onRelayQueued?:()=>void
     } else if (update.channel_post) {
       if (await ingestChannelPost(env,update.channel_post)) onRelayQueued?.();
     } else if (message?.chat?.type === 'private' && message.forward_origin) {
-      if (message.from?.id===message.chat.id && role(env,String(message.from.id))==='owner') return await pickForwardDestination(env,message);
+      if (message.from?.id===message.chat.id && role(env,String(message.from.id))==='owner') return await pickForwardDestination(env,message,onForwardQueued);
     } else if (message?.chat?.type === 'private' && role(env,String(message.from?.id)) === 'owner' &&
       (message.photo?.length || message.document?.file_id) && await rate(env,'file-id:' + message.chat.id,60,6)) {
       const file = message.document?.file_id || message.photo?.at(-1)?.file_id;

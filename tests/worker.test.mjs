@@ -489,3 +489,25 @@ test('one-time owner setup forwards to the chosen channel automatically and can 
   assert.equal(deliveries.length,1);
   assert.equal((await reply(8,{message:groupPost})).reply_markup.inline_keyboard[0][0].callback_data,'fwd:-1001');
 });
+
+test('owner forwards publish automatically from the webhook and the cron does not resend',async context=>{
+  const env=fixture();
+  const DB=env.DB.raw;
+  DB.exec("INSERT INTO telegram_channels(id,title,connected,can_post) VALUES('-1001','Network news',1,1); UPDATE control SET forward_chat='-1001'");
+  env.AI={async run(){return {response:'د شبکې پښتو خبر'}}};
+  const sent=[];
+  context.mock.method(globalThis,'fetch',async(url,options)=>{
+    sent.push({method:new URL(url).pathname.split('/').pop(),...JSON.parse(options.body)});
+    return result({message_id:93});
+  });
+  const photo='immediate-photo-'.repeat(7);
+  const update={update_id:61,message:{...message(21,undefined),photo:[{file_id:photo}],caption:'Networking news',forward_origin:{type:'hidden_user'}}};
+  const background=[];
+  const response=await worker.fetch(new Request(origin+'/telegram/webhook',{method:'POST',body:JSON.stringify(update),
+    headers:{'X-Telegram-Bot-Api-Secret-Token':secret}}),env,{waitUntil:promise=>background.push(promise)});
+  assert.match((await response.json()).text,/اتومات خپرولو کتار/);
+  assert.equal(background.length,1);
+  await Promise.all([publishOne(env),...background]);
+  assert.deepEqual(sent,[{method:'sendPhoto',chat_id:-1001,photo,caption:'د شبکې پښتو خبر'}]);
+  assert.equal(DB.prepare('SELECT state FROM posts').get().state,'published');
+});

@@ -28,8 +28,15 @@ export default {
         return json({database:!!state,heartbeat:running},state ? 200 : 503);
       }
       if (env.RECOVERY_LOCK==='true' && (url.pathname==='/telegram/webhook' || (url.pathname.startsWith('/api/') && request.method!=='GET'))) return json({error:'recovery_lock'},503);
-      if (url.pathname === '/telegram/webhook') return request.method==='POST' ? webhook(request,env,()=>ctx?.waitUntil(translateOne(env).then(()=>publishOne(env))
-        .catch(()=>audit(env,'system','relay_background_error','Telegram relay')))).catch(()=>json({error:'retry'},503)) : json({error:'method'},405);
+      if (url.pathname === '/telegram/webhook') {
+        if (request.method!=='POST') return json({error:'method'},405);
+        return webhook(request,env,
+          ()=>ctx?.waitUntil(translateOne(env).then(()=>publishOne(env))
+            .catch(()=>audit(env,'system','relay_background_error','Telegram relay'))),
+          id=>ctx?.waitUntil(publishOne(env,id)
+            .catch(()=>audit(env,'system','forward_background_error',id))),
+        ).catch(()=>json({error:'retry'},503));
+      }
       if (url.pathname.startsWith('/api/')) return await api(request,env,url);
       const response = await env.ASSETS.fetch(request);
       const headers = new Headers(response.headers);

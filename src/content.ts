@@ -56,14 +56,14 @@ export function postText(post: Pick<Post,'body'|'source'|'media'>) {
   return post.body.slice(0,Math.max(0,limit-source.length)) + source;
 }
 
-export async function publishOne(env: Env) {
+export async function publishOne(env: Env, postId: string | null = null) {
   // The write lock serializes competing claims. Only one dispatch is in flight globally.
   const time = now();
   await env.DB.prepare("UPDATE posts SET state='uncertain',error='review Telegram before retrying' WHERE state='sending' AND updated<?")
     .bind(time-90).run();
   const post = await env.DB.prepare(`UPDATE posts SET state='sending', attempts=attempts+1, updated=?
     WHERE id=(SELECT p.id FROM posts p JOIN chats c ON c.id=p.chat
-      WHERE p.state='scheduled' AND p.due<=? AND (p.relay_route IS NULL OR (c.auto_publish=1 AND EXISTS(
+      WHERE p.state='scheduled' AND (? IS NULL OR p.id=?) AND p.due<=? AND (p.relay_route IS NULL OR (c.auto_publish=1 AND EXISTS(
         SELECT 1 FROM telegram_routes r JOIN telegram_channels s ON s.id=r.source_chat
         JOIN telegram_channels d ON d.id=r.destination JOIN control o ON o.id=1
         WHERE r.id=p.relay_route AND r.enabled=1 AND s.connected=1 AND d.connected=1 AND d.can_post=1 AND o.mode='auto')))
@@ -75,7 +75,7 @@ export async function publishOne(env: Env) {
       ORDER BY p.due LIMIT 1)
     AND NOT EXISTS(SELECT 1 FROM posts WHERE state='sending')
     AND EXISTS(SELECT 1 FROM control WHERE id=1 AND paused=0 AND mode!='safe')
-    RETURNING *`).bind(time,time,time).first<Post>();
+    RETURNING *`).bind(time,postId,postId,time,time).first<Post>();
   if (!post) return;
   const dispatchState=await control(env);
   if (!active(dispatchState) || (post.forward_auto && dispatchState?.mode==='manual') ||
@@ -95,8 +95,9 @@ export async function publishOne(env: Env) {
     const caption = postText(post);
     if (post.media) {
       const {method,data}=mediaRequest(post.media_kind,post.media,caption);
-      result=await telegram(env,method,{chat_id:post.chat,...data});
-    } else result=await send(env,post.chat,caption) as {message_id:number};
+      result=await telegram(env,method,{chat_id:post.chat,...data},20_000);
+    } else result=await send(env,post.chat,caption,{},20_000) as {message_id:number};
+    if (!Number.isSafeInteger(result?.message_id) || result.message_id<=0) throw new TelegramError(0);
   } catch (error) {
     const failure = error instanceof TelegramError ? error : new TelegramError(0);
     const retry = failure.code === 429 && post.attempts < 5;

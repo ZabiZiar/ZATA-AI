@@ -10,14 +10,14 @@ export class TelegramError extends Error {
   }
 }
 
-export async function telegram<T = unknown>(env: Env, method: string, data: object = {}): Promise<T> {
+export async function telegram<T = unknown>(env: Env, method: string, data: object = {}, timeout = 8_000): Promise<T> {
   if (!env.TELEGRAM_BOT_TOKEN || !/^[0-9]+:[A-Za-z0-9_-]+$/.test(env.TELEGRAM_BOT_TOKEN)) throw new TelegramError(401);
   const chat = 'chat_id' in data ? data.chat_id : null;
   const address = typeof chat==='string' && /^-?\d+$/.test(chat) ? Number(chat) : null;
   const body = address!==null && Number.isSafeInteger(address) ? {...data,chat_id:address} : data;
   try {
     const response = await fetch('https://api.telegram.org/bot' + env.TELEGRAM_BOT_TOKEN + '/' + method, {
-      method:'POST', redirect:'error', body:JSON.stringify(body), headers:{'content-type':'application/json'}, signal:AbortSignal.timeout(8000),
+      method:'POST', redirect:'error', body:JSON.stringify(body), headers:{'content-type':'application/json'}, signal:AbortSignal.timeout(timeout),
     });
     const result = await response.json<{ok:boolean; result:T; error_code?:number; parameters?:{retry_after?:number}}>()
       .catch(() => { throw new TelegramError(response.ok ? 0 : response.status); });
@@ -30,5 +30,5 @@ export async function telegram<T = unknown>(env: Env, method: string, data: obje
   }
 }
 
-export const send = (env: Env, chat: number | string, text: string, extra: object = {}) =>
-  telegram(env, 'sendMessage', {chat_id:chat, text:text.slice(0,4000), link_preview_options:{is_disabled:true}, ...extra});
+export const send = (env: Env, chat: number | string, text: string, extra: object = {}, timeout?: number) =>
+  telegram(env, 'sendMessage', {chat_id:chat, text:text.slice(0,4000), link_preview_options:{is_disabled:true}, ...extra},timeout);
