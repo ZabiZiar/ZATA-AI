@@ -4,18 +4,14 @@ import {aiText,createPost} from './content.ts';
 import type {Message,User} from './group.ts';
 import {captionFits,messageMedia} from './media.ts';
 import {telegram,TelegramError} from './telegram.ts';
+import {cleanPashtoTranslation,cleanTelegramText,telegramPostText} from './telegram-text.ts';
 
 export type ChannelEvent = {
   chat: {id:number;type:string;title?:string;username?:string};
   from: User;
   new_chat_member:{status:string;can_post_messages?:boolean};
 };
-export function cleanPashtoTranslation(text:string|null) {
-  const clean=text?.replace(/(?:[a-z][a-z0-9+.-]*:\/\/|www\.|t\.me\/|@)\S+/gi,'')
-    .replace(/[\u202a-\u202e\u2066-\u2069]/g,'').trim();
-  return clean && /[پښټځڅګږڼېۍ]/u.test(clean) ? clean : null;
-}
-const safeTitle = (text:string) => text.replace(/https?:\/\/\S+|t\.me\/\S+|[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/gi,' ').trim().slice(0,100);
+const safeTitle = (text:string) => cleanTelegramText(text).replace(/[\u0000-\u001f]/g,' ').slice(0,100);
 
 export async function channelMembership(env:Env, event:ChannelEvent) {
   if (event.chat?.type!=='channel' || !Number.isSafeInteger(event.chat.id)) return;
@@ -93,7 +89,7 @@ export async function ingestChannelPost(env:Env, message:Message) {
     WHERE r.source_chat=? AND r.enabled=1 AND s.connected=1 AND t.connected=1 AND t.can_post=1
     AND c.paused=0 AND c.mode IN ('semi','auto')`).bind(sourceId).all<{id:number;keywords:string}>();
   if (!routes.results.length) return;
-  const body=(message.text||message.caption||'').trim();
+  const body=telegramPostText(message);
   const media=messageMedia(message);
   if ((!body && !media) || body.length>1800 || ((message.photo || message.video || message.document) && !media)) {
     if (body.length>1800) await audit(env,'system','relay_text_too_long',sourceId);
@@ -128,11 +124,12 @@ export async function translateOne(env:Env) {
     .bind(job.route).first<{destination:string;source_chat:string;title:string;username:string|null;auto_publish:number}>();
   const code='telegram:'+job.route+':'+job.message;
   try {
-    const clean=route && job.body ? cleanPashtoTranslation(await aiText(env,'translate',job.body,'ps')) : null;
-    if (route && (clean || (!job.body && job.media))) {
+    const input=cleanTelegramText(job.body);
+    const clean=route && input ? cleanPashtoTranslation(await aiText(env,'translate',input,'ps')) : null;
+    if (route && (clean || (!input && job.media))) {
       const current=await control(env);
       const link=route.username ? 'https://t.me/'+route.username+'/'+job.message : null;
-      const body=clean ? clean+'\n\nسرچینه: '+route.title : '';
+      const body=clean ? clean+'\n\nسرچینه: '+(safeTitle(route.title)||'Telegram') : '';
       const auto=current?.mode==='auto' && active(current) && route.auto_publish===1
         && (!job.media || captionFits(body,link));
       const id=await createPost(env,route.destination,body,link,job.media,job.media_kind,time,

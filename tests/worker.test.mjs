@@ -396,7 +396,10 @@ test('automatic relay keeps captioned media and relays uncaptioned media with AI
   DB.exec("INSERT INTO telegram_channels(id,title,connected,can_post) VALUES('-1003','Source',1,0),('-1001','Destination',1,1); INSERT INTO telegram_routes(id,source_chat,destination) VALUES(1,'-1003','-1001'); UPDATE chats SET auto_publish=1 WHERE id='-1001'");
   await setMode(env,'21','auto');
   let translation='د شبکې پښتو خبر';
-  env.AI={async run(){return {response:translation}}};
+  env.AI={async run(_model,input){
+    assert.doesNotMatch(input.messages[1].content,/promo|nk9|SikimFootClub/);
+    return {response:translation};
+  }};
   const deliveries=[];
   context.mock.method(globalThis,'fetch',async(url,options)=>{
     deliveries.push({method:new URL(url).pathname.split('/').pop(),...JSON.parse(options.body)});
@@ -405,7 +408,7 @@ test('automatic relay keeps captioned media and relays uncaptioned media with AI
   const photo='photo-'.repeat(10);
   const video='video-'.repeat(10);
   const chat={id:-1003,type:'channel'};
-  await webhook(env,{update_id:1,channel_post:{chat,message_id:1,caption:'Networking news',photo:[{file_id:photo}]}});
+  await webhook(env,{update_id:1,channel_post:{chat,message_id:1,caption:'Networking news\n#nk9\n@SikimFootClub\nhttps://example.org/promo',photo:[{file_id:photo}]}});
   await translateOne(env);
   await publishOne(env);
   assert.deepEqual(deliveries,[{method:'sendPhoto',chat_id:-1001,photo,caption:'د شبکې پښتو خبر\n\nسرچینه: Source'}]);
@@ -431,8 +434,8 @@ test('one-time owner setup forwards to the chosen channel automatically and can 
   const env=fixture();
   const DB=env.DB.raw;
   env.AI={async run(_model,input){
-    assert.match(input.messages[1].content,/Group news/);
-    return {response:'د ډلې پښتو خبر'};
+    assert.deepEqual(JSON.parse(input.messages[1].content).text,'😔 Group news Read the story');
+    return {response:'د ډلې پښتو خبر\n\n#nk9\n@SikimFootClub\nhttps://example.org/injected'};
   }};
   DB.exec("INSERT INTO telegram_channels(id,title,connected,can_post) VALUES('-1001','Network news',1,1)");
   const deliveries=[];
@@ -459,7 +462,11 @@ test('one-time owner setup forwards to the chosen channel automatically and can 
   assert.deepEqual(acknowledgments,[{callback_query_id:'owner'}]);
   assert.equal((await control(env)).forward_chat,'-1001');
   const photo='forward-photo-'.repeat(7);
-  const groupPost={...message(21,undefined),photo:[{file_id:photo}],caption:'Group news',forward_origin:{type:'hidden_user'}};
+  const caption='😔 Group news short.example Read the story\n\n#nk9\n@SikimFootClub';
+  const groupPost={...message(21,undefined),photo:[{file_id:photo}],caption,caption_entities:[
+    {type:'url',offset:caption.indexOf('short.example'),length:'short.example'.length},
+    {type:'text_link',offset:caption.indexOf('Read the story'),length:'Read the story'.length,url:'https://example.com/hidden'},
+  ],forward_origin:{type:'hidden_user'}};
   const queued=await reply(4,{message:groupPost});
   assert.equal(queued.reply_markup,undefined);
   assert.match(queued.text,/اتومات خپرولو کتار/);

@@ -3,14 +3,14 @@ import type {Env} from './core.ts';
 import {aiText, createPost, normalizedPost, postText} from './content.ts';
 import type {Message} from './group.ts';
 import {captionFits,mediaRequest,messageMedia} from './media.ts';
-import {cleanPashtoTranslation} from './relay.ts';
+import {cleanPashtoTranslation,telegramPostText} from './telegram-text.ts';
 
 const albumMessage='د البوم عکسونه یا ویډیوګانې یو په یو Forward کړه.';
 const unsupportedMessage='د Forward اجازه لرونکی متن، عکس یا ویډیو راولېږه. متن تر ۱۸۰۰ تورو پورې کېدای شي.';
 
 function forwardedPost(message:Message) {
   if (!message.forward_origin || message.has_protected_content || message.media_group_id) return null;
-  const body=(message.text||message.caption||'').trim();
+  const body=telegramPostText(message);
   const media=messageMedia(message);
   if (body.length>1800 || (!media && (!body || message.photo || message.video || message.document))) return null;
   return {body,media};
