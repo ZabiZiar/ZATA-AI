@@ -520,3 +520,21 @@ test('Telegram uses Workers-compatible manual redirects and rejects redirects wi
   assert.equal(outbound.mock.callCount(),1);
   assert.equal(outbound.mock.calls[0].arguments[1].redirect,'manual');
 });
+
+test('private status replies in Pashto with Kabul time and the actual pause state',async context=>{
+  const env=fixture();
+  const replies=[];
+  context.mock.method(globalThis,'fetch',async(_url,options)=>{
+    replies.push(JSON.parse(options.body));
+    return result({message_id:7});
+  });
+  await webhook(env,{update_id:1,message:message(21,'/status')});
+  assert.equal(replies[0].chat_id,21);
+  assert.match(replies[0].text,/نیمه اتومات/);
+  assert.match(replies[0].text,/لا نه ده ثبت شوې/);
+  env.DB.raw.exec("UPDATE control SET heartbeat=1704067200,paused=1,mode='auto'");
+  await webhook(env,{update_id:2,message:message(21,'/status')});
+  assert.match(replies[1].text,/بشپړ اتومات/);
+  assert.match(replies[1].text,/بیړنی تم: فعال دی/);
+  assert.match(replies[1].text,/04:30:00/);
+});

@@ -35,8 +35,21 @@ async function adminCommand(env: Env, message: Message, command: string) {
     await reply(command === '/pause' ? 'Emergency stop enabled.' : 'Automation resumed.');
   } else if (command === '/status' || command === '/settings' || command === '/backup') {
     const state = await control(env);
-    await reply(command === '/backup' ? 'D1 Time Travel · last confirmed portable export: ' + (state?.backup_at ? new Date(state.backup_at*1000).toISOString() : 'none') :
-      'Mode: ' + state?.mode + '\nEmergency stop: ' + (state?.paused ? 'ON' : 'off') + '\nLast cron: ' + (state?.heartbeat ? new Date(state.heartbeat*1000).toISOString() : 'none'));
+    if (!state) return reply('د سیسټم حالت اوس نه دی معلوم.');
+    const modes:Record<string,string> = {manual:'لاسي',semi:'نیمه اتومات',auto:'بشپړ اتومات',safe:'خوندي'};
+    const kabulTime=(seconds:number)=>new Intl.DateTimeFormat('en-GB',{
+      timeZone:'Asia/Kabul',dateStyle:'short',timeStyle:'medium',
+    }).format(new Date(seconds*1000));
+    if (command === '/backup') {
+      await reply('د وروستي تایید شوي بیک‌اپ وخت (کابل): '+(state.backup_at ? kabulTime(state.backup_at) : 'لا نه دی ثبت شوی'));
+      return;
+    }
+    await reply([
+      'د ZATA AI حالت',
+      'د کار ډول: '+(modes[state.mode]??'نامعلوم'),
+      'بیړنی تم: '+(state.paused ? 'فعال دی' : 'غیرفعال دی'),
+      'د مهال‌وېش وروستۍ کتنه (د کابل وخت): '+(state.heartbeat ? kabulTime(state.heartbeat) : 'لا نه ده ثبت شوې'),
+    ].join('\n'));
   } else if (command === '/groups' || command === '/channels') {
     const rows = await env.DB.prepare('SELECT title,id FROM chats WHERE kind=? ORDER BY title LIMIT 20').bind(command === '/groups' ? 'group' : 'channel').all<{title:string;id:string}>();
     await reply(rows.results.map(x=>x.title + ' · ' + x.id).join('\n') || 'No configured chats.');
