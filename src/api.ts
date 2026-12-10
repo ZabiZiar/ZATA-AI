@@ -1,3 +1,4 @@
+import {captionFits} from './media.ts';
 import {cookie,exchange,session} from './auth.ts';
 import {active,audit,bounded,changed,chars,chatId,control,day,fields,hash,json,now,postId,publicUrl,rate,readText,setMode,setPause,validLang} from './core.ts';
 import type {Env} from './core.ts';
@@ -117,19 +118,19 @@ export async function api(request: Request, env: Env, url: URL) {
     const text = chars(body.body,3900);
     const source = body.source ? publicUrl(chars(body.source,1800))?.href : null;
     const media = chars(body.media,500);
-    const mediaKind = media ? body.media_kind === 'document' ? 'document' : 'photo' : null;
-    if (!chat || !text || (body.source && !source) || (media && !/^[A-Za-z0-9_-]{20,500}$/.test(media)) ||
-        (media && text.length + (source?.length ?? 0) > 970)) return invalid();
+    const mediaKind = media ? body.media_kind === 'video' || body.media_kind === 'document' ? body.media_kind : 'photo' : null;
+    if (!chat || (!text && !media) || (body.source && !source) || (media && !/^[A-Za-z0-9_-]{20,500}$/.test(media)) ||
+        (media && !captionFits(text,source??null))) return invalid();
     const due = bounded(body.due,now()-300,now()+365*86400,now());
     if (!await env.DB.prepare("SELECT id FROM chats WHERE id=? AND kind='channel'").bind(chat).first()) return invalid();
     try {
       if (id) {
         // A sourced draft retains its original attribution and deduplication key.
-        const result = await env.DB.prepare(`UPDATE posts SET body=?,media=?,media_kind=?,due=?,updated=?,fingerprint=CASE WHEN source IS NULL THEN ? ELSE fingerprint END
-          WHERE id=? AND chat=? AND state='draft' AND COALESCE(source,'')=COALESCE(?,'')`).bind(text,media||null,mediaKind,due,now(),await hash(normalizedPost(text)),id,chat,source||null).run();
+        const result = await env.DB.prepare(`UPDATE posts SET body=?,media=?,media_kind=?,due=?,updated=?,fingerprint=CASE WHEN source IS NULL AND media IS NULL THEN ? ELSE fingerprint END
+          WHERE id=? AND chat=? AND state='draft' AND COALESCE(source,'')=COALESCE(?,'')`).bind(text,media||null,mediaKind,due,now(),await hash(normalizedPost(text)||media),id,chat,source||null).run();
         return changed(result) ? json({ok:true,id}) : conflict();
       }
-      const saved = await createPost(env,chat,text,source||null,media||null,mediaKind,due,'draft');
+      const saved = await createPost(env,chat,text,source||null,media||null,mediaKind,due,'draft',text ? undefined : media);
       if (!saved) return conflict();
       await audit(env,actor,'draft',saved);
       return json({ok:true,id:saved});

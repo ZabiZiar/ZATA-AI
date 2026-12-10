@@ -1,6 +1,7 @@
 import {XMLParser} from 'fast-xml-parser';
 import {active, audit, chars, changed, control, fields, hash, increment, now, publicUrl, readText, validLang} from './core.ts';
 import type {Chat, Env, Post} from './core.ts';
+import {captionFits,mediaRequest} from './media.ts';
 import {send, telegram, TelegramError} from './telegram.ts';
 
 const language = {ps:'Pashto',fa:'Dari (Afghan Persian)',en:'English'};
@@ -27,24 +28,30 @@ export async function aiText(env: Env, task: 'draft' | 'translate' | 'summary' |
 export const normalizedPost = (body: string) => body.normalize('NFKC').trim().replace(/\s+/gu,' ').toLowerCase();
 
 export async function createPost(env: Env, chat: string, body: string, source: string | null,
-  media: string | null, mediaKind: string | null, due: number, state: 'draft' | 'scheduled', fingerprintSource?: string, relayRoute: number | null = null) {
+  media: string | null, mediaKind: string | null, due: number, state: 'draft' | 'scheduled', fingerprintSource?: string, relayRoute: number | null = null, forwardAuto = false) {
   const id = crypto.randomUUID();
   const fingerprint = await hash(fingerprintSource || normalizedPost(body));
-  const saved = await env.DB.prepare(`INSERT INTO posts(id,chat,body,source,media,media_kind,fingerprint,state,due,updated,relay_route)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`)
-    .bind(id,chat,body,source,media,mediaKind,fingerprint,state,due,now(),relayRoute).run();
+  const saved = await env.DB.prepare(`INSERT INTO posts(id,chat,body,source,media,media_kind,fingerprint,state,due,updated,relay_route,forward_auto)
+    SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE ?=0 OR EXISTS(
+      SELECT 1 FROM control JOIN telegram_channels t ON t.id=forward_chat
+      WHERE forward_chat=? AND paused=0 AND mode IN ('semi','auto') AND t.connected=1 AND t.can_post=1)
+    ON CONFLICT DO NOTHING`)
+    .bind(id,chat,body,source,media,mediaKind,fingerprint,state,due,now(),relayRoute,+forwardAuto,+forwardAuto,chat).run();
   return changed(saved) ? id : null;
 }
 
 export async function approve(env: Env, actor: string, id: string) {
-  const result = await env.DB.prepare("UPDATE posts SET state='scheduled',updated=? WHERE id=? AND state='draft'")
+  const result = await env.DB.prepare(`UPDATE posts SET state='scheduled',updated=?,error=NULL,forward_auto=0 WHERE id=? AND state='draft'
+    AND (media IS NULL OR length(body)+length(COALESCE(source,''))+
+      CASE WHEN body!='' AND COALESCE(source,'')!='' THEN 2 ELSE 0 END<=1024)`)
     .bind(now(),id).run();
   if (changed(result)) await audit(env,actor,'approve',id);
   return changed(result);
 }
 
 export function postText(post: Pick<Post,'body'|'source'|'media'>) {
-  const limit = post.media ? 1000 : 3900;
+  if (post.media) return [post.body,post.source].filter(Boolean).join('\n\n');
+  const limit = 3900;
   const source = post.source ? '\n\n' + post.source : '';
   return post.body.slice(0,Math.max(0,limit-source.length)) + source;
 }
@@ -60,6 +67,9 @@ export async function publishOne(env: Env) {
         SELECT 1 FROM telegram_routes r JOIN telegram_channels s ON s.id=r.source_chat
         JOIN telegram_channels d ON d.id=r.destination JOIN control o ON o.id=1
         WHERE r.id=p.relay_route AND r.enabled=1 AND s.connected=1 AND d.connected=1 AND d.can_post=1 AND o.mode='auto')))
+      AND (p.forward_auto=0 OR EXISTS(
+        SELECT 1 FROM control a JOIN telegram_channels t ON t.id=a.forward_chat
+        WHERE a.forward_chat=p.chat AND a.mode IN ('semi','auto') AND t.connected=1 AND t.can_post=1))
       AND NOT EXISTS(
         SELECT 1 FROM posts prev WHERE prev.chat=p.chat AND prev.published>?-c.frequency)
       ORDER BY p.due LIMIT 1)
@@ -67,16 +77,26 @@ export async function publishOne(env: Env) {
     AND EXISTS(SELECT 1 FROM control WHERE id=1 AND paused=0 AND mode!='safe')
     RETURNING *`).bind(time,time,time).first<Post>();
   if (!post) return;
-  if (!active(await control(env))) {
-    await env.DB.prepare("UPDATE posts SET state='scheduled' WHERE id=? AND state='sending'").bind(post.id).run();
+  const dispatchState=await control(env);
+  if (!active(dispatchState) || (post.forward_auto && dispatchState?.mode==='manual') ||
+      (post.forward_auto && dispatchState?.forward_chat!==post.chat)) {
+    await env.DB.prepare(`UPDATE posts SET
+      state=CASE WHEN forward_auto=1 AND chat IS NOT (SELECT forward_chat FROM control WHERE id=1) THEN 'draft' ELSE 'scheduled' END,
+      forward_auto=CASE WHEN chat IS NOT (SELECT forward_chat FROM control WHERE id=1) THEN 0 ELSE forward_auto END
+      WHERE id=? AND state='sending'`).bind(post.id).run();
+    return;
+  }
+  if (post.media && !captionFits(post.body,post.source)) {
+    await env.DB.prepare("UPDATE posts SET state='draft',error='caption_too_long',forward_auto=0 WHERE id=? AND state='sending'").bind(post.id).run();
     return;
   }
   let result: {message_id:number};
   try {
     const caption = postText(post);
-    result = post.media ? await telegram(env, post.media_kind === 'document' ? 'sendDocument' : 'sendPhoto', {
-      chat_id:post.chat,[post.media_kind === 'document' ? 'document' : 'photo']:post.media,caption,
-    }) : await send(env,post.chat,caption) as {message_id:number};
+    if (post.media) {
+      const {method,data}=mediaRequest(post.media_kind,post.media,caption);
+      result=await telegram(env,method,{chat_id:post.chat,...data});
+    } else result=await send(env,post.chat,caption) as {message_id:number};
   } catch (error) {
     const failure = error instanceof TelegramError ? error : new TelegramError(0);
     const retry = failure.code === 429 && post.attempts < 5;

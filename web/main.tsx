@@ -186,6 +186,7 @@ function Editor({data,post,t,act,onSaved,agents=false}:{data:Dashboard;post:Post
   const [lang,setLang] = useState('ps');
   const [result,setResult] = useState('');
   const [working,setWorking] = useState(false);
+  const [media,setMedia] = useState(post?.media||'');
   const [mediaKind,setMediaKind] = useState(post?.media_kind||'photo');
   const disabled = data.role==='viewer';
   async function inference(task:string) {
@@ -204,11 +205,11 @@ function Editor({data,post,t,act,onSaved,agents=false}:{data:Dashboard;post:Post
       if (saved) onSaved();
     }}>
       {!agents && field(t('channel'),<select value={chat} onChange={e=>setChat(e.target.value)} disabled={!!post||disabled} required><option value="">—</option>{options(data.chats.filter(c=>c.kind==='channel'))}</select>)}
-      {field(t('body'),<textarea className="editor-input" dir="auto" value={body} onChange={e=>setBody(e.target.value)} maxLength={3900} required readOnly={disabled}/>)}
+      {field(t('body'),<textarea className="editor-input" dir="auto" value={body} onChange={e=>setBody(e.target.value)} maxLength={3900} required={!media.trim()} readOnly={disabled}/>)}
       {!agents && <>
         {field(t('source'),<input type="url" dir="ltr" value={source} readOnly={!!post||disabled} onChange={e=>setSource(e.target.value)}/>)}
-        {field(t('media'),<input dir="ltr" defaultValue={post?.media||''} name="media" readOnly={disabled}/>)}
-        {field(t('mediaType'),<select value={mediaKind} onChange={e=>setMediaKind(e.target.value)} disabled={disabled}><option value="photo">{t('photo')}</option><option value="document">{t('document')}</option></select>)}
+        {field(t('media'),<input dir="ltr" value={media} onChange={e=>setMedia(e.target.value)} name="media" readOnly={disabled}/>)}
+        {field(t('mediaType'),<select value={mediaKind} onChange={e=>setMediaKind(e.target.value)} disabled={disabled}><option value="photo">{t('photo')}</option><option value="video">{t('video')}</option><option value="document">{t('document')}</option></select>)}
         {field(t('date'),<input type="datetime-local" dir="ltr" name="due" readOnly={disabled} defaultValue={post ? localInput(post.due) : ''}/>)}
         {!disabled && <button className="button primary">{t('save')}</button>}
       </>}

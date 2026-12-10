@@ -20,6 +20,15 @@ npx wrangler dev --test-scheduled
 
 For mobile-sized Chromium and RTL tests, run `npx playwright-core install chromium` then `npm run test:ui`. Alternatively set `CHROMIUM_PATH` to an installed Chromium executable. Browser tests use a local fixture server. Backend tests mock Telegram and the Workers AI binding and exercise the real SQL schema through SQLite. No CI workflow or artifacts run automatically.
 
+## Private forwarding
+
+Grant the bot posting permission in your destination channel, then send
+`/forwardsetup` in its private chat and select the channel once. Owner forwards
+from chats that permit forwarding are translated and queued for publication in
+that channel. Source registration is unnecessary. Manual mode keeps per-post
+approval. `/forwardoff` converts pending automatic forwards to drafts, and the
+global emergency stop pauses dispatch.
+
 ## Runtime
 
 - `src/index.ts` routes webhooks, authenticated JSON and the five-minute Cron Trigger.
@@ -53,12 +62,13 @@ auto-publishing and select Autonomous mode to publish translated posts without
 a separate approval. Semi-Autonomous mode creates drafts. Each source must
 permit translation and republication.
 
-The relay consumes new channel posts after registration, including captions as
-text. It excludes forwarded or protected posts, skips text longer than 1,800
-characters, preserves attribution, and does not republish source media. Posts
-without a usable translation stay queued or held. The destination posting
-interval, emergency hold, and translation budget still apply. Existing Webhooks
-need the channel_post update type.
+The relay consumes new channel posts after registration. For a single photo or
+video it reuses the original Telegram file and translates the caption. The
+private Forward workflow also shows this media in the approval preview. Albums
+and protected posts are skipped. A translated caption exceeding Telegram's limit
+is saved as an editable draft. Posts awaiting a usable translation stay queued
+or held. Destination posting intervals, emergency holds and translation budgets
+still apply. Existing webhooks need the channel_post update type.
 
 Use the temporary, already authorized deployment terminal to enable this
 feature on Workers Free. The deploy helper migrates D1, enables quota-limited

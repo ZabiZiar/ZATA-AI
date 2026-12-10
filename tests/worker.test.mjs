@@ -339,3 +339,136 @@ test('forwarded posts offer a private channel picker and stay drafts until the o
   const protectedReply=await (await webhook(env,{update_id:506,message:{...forwarded,has_protected_content:true}})).json();
   assert.equal(protectedReply.reply_markup,undefined);
 });
+
+test('forwarding keeps the original photo and video and publishes only after approval',async context=>{
+  const env=fixture();
+  const translated='د شبکې په اړه پښتو خبر';
+  let inferenceCalls=0;
+  env.AI={async run(_model,input) {
+    inferenceCalls++;
+    assert.match(input.messages[1].content,/Networking news/);
+    assert.doesNotMatch(input.messages[1].content,/original-/);
+    return {response:translated};
+  }};
+  const deliveries=[];
+  context.mock.method(globalThis,'fetch',async(url,options)=>{
+    const method=new URL(url).pathname.split('/').pop();
+    if (method==='answerCallbackQuery') return result(true);
+    deliveries.push({method,...JSON.parse(options.body)});
+    return result({message_id:76});
+  });
+  let update=300;
+  for (const [kind,method] of [['photo','sendPhoto'],['video','sendVideo']]) {
+    const key='original-'+kind+'-'.repeat(20);
+    const file={file_id:key};
+    const forwarded={...message(21,undefined),caption:'Networking news',
+      [kind]:kind==='photo'?[{file_id:'small-'.repeat(10)},file]:file,
+      forward_origin:{type:'channel',chat:{id:-1770,username:'NewsSource'},message_id:update}};
+    const picker=await (await webhook(env,{update_id:++update,message:forwarded})).json();
+    const callback=picker.reply_markup.inline_keyboard[0][0].callback_data;
+    const ownerReply=message(123,'Choose a channel',21);
+    const preview=await (await webhook(env,{update_id:++update,callback_query:{
+      id:'choose',from:{id:21},message:{...ownerReply,reply_to_message:forwarded},data:callback
+    }})).json();
+    assert.equal(preview.method,method);
+    assert.equal(preview.chat_id,21);
+    assert.equal(preview[kind],key);
+    assert.ok(preview.caption.includes(translated));
+    await publishOne(env);
+    assert.equal(deliveries.length,kind==='photo'?0:1);
+    await webhook(env,{update_id:++update,callback_query:{
+      id:'confirm',from:{id:21},message:ownerReply,data:preview.reply_markup.inline_keyboard[0][0].callback_data
+    }});
+    await publishOne(env);
+    assert.deepEqual(deliveries.at(-1),{
+      method,chat_id:-1001,[kind]:key,caption:translated+'\n\nhttps://t.me/NewsSource/'+forwarded.forward_origin.message_id
+    });
+    env.DB.raw.exec("UPDATE posts SET published=0 WHERE state='published'");
+  }
+  assert.equal(deliveries.length,2);
+  assert.equal(inferenceCalls,2);
+});
+
+test('automatic relay keeps captioned media and relays uncaptioned media with AI disabled',async context=>{
+  const env=fixture();
+  const DB=env.DB.raw;
+  DB.exec("INSERT INTO telegram_channels(id,title,connected,can_post) VALUES('-1003','Source',1,0),('-1001','Destination',1,1); INSERT INTO telegram_routes(id,source_chat,destination) VALUES(1,'-1003','-1001'); UPDATE chats SET auto_publish=1 WHERE id='-1001'");
+  await setMode(env,'21','auto');
+  let translation='د شبکې پښتو خبر';
+  env.AI={async run(){return {response:translation}}};
+  const deliveries=[];
+  context.mock.method(globalThis,'fetch',async(url,options)=>{
+    deliveries.push({method:new URL(url).pathname.split('/').pop(),...JSON.parse(options.body)});
+    return result({message_id:88});
+  });
+  const photo='photo-'.repeat(10);
+  const video='video-'.repeat(10);
+  const chat={id:-1003,type:'channel'};
+  await webhook(env,{update_id:1,channel_post:{chat,message_id:1,caption:'Networking news',photo:[{file_id:photo}]}});
+  await translateOne(env);
+  await publishOne(env);
+  assert.deepEqual(deliveries,[{method:'sendPhoto',chat_id:-1001,photo,caption:'د شبکې پښتو خبر\n\nسرچینه: Source'}]);
+  translation='پ'.repeat(1025);
+  await webhook(env,{update_id:2,channel_post:{chat,message_id:2,caption:'Long article',video:{file_id:video}}});
+  await translateOne(env);
+  const draft=DB.prepare("SELECT id,body,state,media FROM posts WHERE state='draft'").get();
+  assert.equal(draft.media,video);
+  assert.ok(draft.body.startsWith(translation));
+  assert.equal(await approve(env,'21',draft.id),false);
+  env.AI_ENABLED='false';
+  DB.exec("UPDATE posts SET published=0 WHERE state='published'");
+  await webhook(env,{update_id:3,channel_post:{chat,message_id:3,video:{file_id:video}}});
+  await webhook(env,{update_id:4,channel_post:{chat,message_id:4,video:{file_id:video},media_group_id:'album'}});
+  await translateOne(env);
+  await publishOne(env);
+  assert.deepEqual(deliveries.at(-1),{method:'sendVideo',chat_id:-1001,video});
+  assert.equal(deliveries.length,2);
+  assert.equal(DB.prepare('SELECT COUNT(*) AS n FROM telegram_jobs WHERE media IS NOT NULL OR message=4').get().n,0);
+});
+
+test('one-time owner setup forwards to the chosen channel automatically and can be stopped',async context=>{
+  const env=fixture();
+  const DB=env.DB.raw;
+  env.AI={async run(_model,input){
+    assert.match(input.messages[1].content,/Group news/);
+    return {response:'د ډلې پښتو خبر'};
+  }};
+  DB.exec("INSERT INTO telegram_channels(id,title,connected,can_post) VALUES('-1001','Network news',1,1)");
+  const deliveries=[];
+  context.mock.method(globalThis,'fetch',async(url,options)=>{
+    deliveries.push({method:new URL(url).pathname.split('/').pop(),...JSON.parse(options.body)});
+    return result({message_id:90});
+  });
+  const reply=(id,payload)=>webhook(env,{update_id:id,...payload}).then(r=>r.json());
+  const setup=await reply(1,{message:message(21,'/forwardsetup')});
+  const data=setup.reply_markup.inline_keyboard[0][0].callback_data;
+  assert.equal(data,'fwdset:-1001');
+  const chooser=message(123,'Select the channel',21);
+  assert.deepEqual(await reply(2,{callback_query:{id:'stranger',from:{id:22},message:chooser,data}}),{ok:true});
+  assert.equal((await control(env)).forward_chat,null);
+  await reply(3,{callback_query:{id:'owner',from:{id:21},message:chooser,data}});
+  assert.equal((await control(env)).forward_chat,'-1001');
+  const photo='forward-photo-'.repeat(7);
+  const groupPost={...message(21,undefined),photo:[{file_id:photo}],caption:'Group news',forward_origin:{type:'hidden_user'}};
+  const queued=await reply(4,{message:groupPost});
+  assert.equal(queued.reply_markup,undefined);
+  assert.match(queued.text,/اتومات خپرولو کتار/);
+  assert.equal(DB.prepare("SELECT COUNT(*) n FROM telegram_routes").get().n,0);
+  DB.exec("UPDATE control SET paused=1");
+  await publishOne(env);
+  assert.equal(deliveries.length,0);
+  DB.exec("UPDATE control SET paused=0");
+  await publishOne(env);
+  await reply(5,{message:groupPost});
+  await publishOne(env);
+  assert.deepEqual(deliveries,[{method:'sendPhoto',chat_id:-1001,photo,caption:'د ډلې پښتو خبر'}]);
+  const video='forward-video-'.repeat(7);
+  await reply(6,{message:{...groupPost,photo:undefined,caption:undefined,video:{file_id:video}}});
+  await reply(7,{message:message(21,'/forwardoff')});
+  assert.equal((await control(env)).forward_chat,null);
+  assert.equal(DB.prepare("SELECT state FROM posts WHERE media=?").get(video).state,'draft');
+  DB.exec("UPDATE posts SET published=0 WHERE state='published'");
+  await publishOne(env);
+  assert.equal(deliveries.length,1);
+  assert.equal((await reply(8,{message:groupPost})).reply_markup.inline_keyboard[0][0].callback_data,'fwd:-1001');
+});

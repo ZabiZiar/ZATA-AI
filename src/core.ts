@@ -16,7 +16,7 @@ export interface Env {
 }
 
 export type Role = 'owner' | 'admin' | 'viewer';
-export interface Control {mode: string; paused: number; heartbeat: number | null; backup_at: number | null}
+export interface Control {mode: string; paused: number; heartbeat: number | null; backup_at: number | null; forward_chat:string|null}
 export interface Chat {
   id: string; kind: 'group' | 'channel'; title: string; language: string;
   style: string; keywords: string; frequency: number; auto_publish: number;
@@ -25,7 +25,7 @@ export interface Chat {
 }
 export interface Post {
   id: string; chat: string; body: string; source: string | null; media: string | null;
-  media_kind: string | null; fingerprint: string; state: string; due: number;
+  media_kind: string | null; forward_auto: number; fingerprint: string; state: string; due: number;
   updated: number; attempts: number; published: number | null; error: string | null;
 }
 

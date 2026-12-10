@@ -1,6 +1,6 @@
 import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
-const schema = ['0001_initial.sql','0002_telegram_relay.sql'].map(name=>readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8')).join('\n');
+const schema = ['0001_initial.sql','0002_telegram_relay.sql','0003_telegram_media.sql'].map(name=>readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8')).join('\n');
 
 export function database(path = ':memory:', migrate = true) {
   const db = new DatabaseSync(path);

@@ -94,6 +94,7 @@ export const labels = {
   media:['Telegram file ID','د Telegram د فایل ID','شناسهٔ فایل تلگرام'],
   mediaType:['Media type','د رسنۍ ډول','نوع رسانه'],
   photo:['Photo','انځور','عکس'],
+  video:['Video','ویډیو','ویدیو'],
   document:['Document','سند','سند'],
   date:['Date and local time','نېټه او محلي وخت','تاریخ و زمان محلی'],
   preview:['Preview','مخکتنه','پیش‌نمایش'],

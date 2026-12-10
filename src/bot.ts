@@ -6,10 +6,10 @@ import {joinRequest, manageGroup, review} from './group.ts';
 import type {Join,Message,User} from './group.ts';
 import {channelMembership,ingestChannelPost} from './relay.ts';
 import type {ChannelEvent} from './relay.ts';
-import {pickForwardDestination,translateSelectedForward} from './quick-forward.ts';
+import {forwardSetup,pickForwardDestination,setForwardDestination,translateSelectedForward} from './quick-forward.ts';
 import {send,telegram} from './telegram.ts';
 
-const help = '/dashboard · /status · /channels · /groups\n/schedule · /analytics · /pending · /security\n/backup · /pause · /resume · /settings · /help';
+const help = '/dashboard · /status · /channels · /groups\n/schedule · /analytics · /pending · /security\n/backup · /pause · /resume · /settings · /help\n/forwardsetup · /forwardoff';
 type Update = {update_id:number; message?:Message; chat_join_request?:Join;
   my_chat_member?:ChannelEvent; channel_post?:Parameters<typeof ingestChannelPost>[1];
   callback_query?:{id:string;from:User;message?:Message;data?:string}};
@@ -26,6 +26,9 @@ async function adminCommand(env: Env, message: Message, command: string) {
       text:url ? 'ZATA AI · Open dashboard within 2 minutes.\n' + url : 'Set PUBLIC_ORIGIN to enable dashboard links.',
       link_preview_options:{is_disabled:true},
     });
+  } else if (command === '/forwardsetup' || command === '/forwardoff') {
+    if (permission !== 'owner') return;
+    return command === '/forwardsetup' ? forwardSetup(env,message.chat.id) : setForwardDestination(env,message.chat.id,null);
   } else if (command === '/pause' || command === '/resume') {
     if (permission !== 'owner') return;
     await setPause(env,id,command === '/pause');
@@ -75,6 +78,7 @@ export async function webhook(request: Request,env: Env, onRelayQueued?:()=>void
       if (role(env,actor) === 'owner' && cb.message?.chat.type === 'private' && String(cb.message.chat.id) === actor &&
           await rate(env,'callback:' + actor,60,10)) {
         const [action,id] = (cb.data || '').split(':');
+        if (action==='fwdset') return await setForwardDestination(env,cb.message.chat.id,id??'');
         if (action==='fwd') return await translateSelectedForward(env,cb.message,id);
         const done = !!postId(id) && (action === 'post' ? await approve(env,actor,id) : action === 'join' ? await review(env,id,actor,'join_approve') : false);
         await telegram(env,'answerCallbackQuery',{callback_query_id:cb.id,text:done ? 'Approved' : 'Unavailable'});
