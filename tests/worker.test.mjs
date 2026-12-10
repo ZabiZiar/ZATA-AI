@@ -310,7 +310,7 @@ test('forwarded posts offer a private channel picker and stay drafts until the o
     assert.match(request.messages[1].content,/News from the source/);
     return {choices:[{message:{content:'د سرچینې پښتو خبر'}}]};
   }};
-  const requests=context.mock.method(globalThis,'fetch',async url=>{
+  const requests=context.mock.method(globalThis,'fetch',async (url,_options)=>{
     assert.match(String(url),/answerCallbackQuery$/);
     return result(true);
   });
@@ -332,10 +332,11 @@ test('forwarded posts offer a private channel picker and stay drafts until the o
   const repeated=await (await webhook(env,{update_id:504,callback_query:{id:'z',from:{id:21},message:choice,data:callback}})).json();
   assert.match(repeated.text,/ثبت شوی/);
   assert.equal(env.DB.raw.prepare('SELECT COUNT(*) n FROM posts').get().n,1);
-  assert.equal(requests.mock.callCount(),0);
+  assert.deepEqual(requests.mock.calls.map(call=>JSON.parse(call.arguments[1].body)),
+    [{callback_query_id:'y'},{callback_query_id:'z'}]);
   await webhook(env,{update_id:505,callback_query:{id:'w',from:{id:21},message:reply,data:preview.reply_markup.inline_keyboard[0][0].callback_data}});
   assert.equal(env.DB.raw.prepare('SELECT state FROM posts').get().state,'scheduled');
-  assert.equal(requests.mock.callCount(),1);
+  assert.equal(requests.mock.callCount(),3);
   const protectedReply=await (await webhook(env,{update_id:506,message:{...forwarded,has_protected_content:true}})).json();
   assert.equal(protectedReply.reply_markup,undefined);
 });
@@ -435,8 +436,15 @@ test('one-time owner setup forwards to the chosen channel automatically and can 
   }};
   DB.exec("INSERT INTO telegram_channels(id,title,connected,can_post) VALUES('-1001','Network news',1,1)");
   const deliveries=[];
+  const acknowledgments=[];
   context.mock.method(globalThis,'fetch',async(url,options)=>{
-    deliveries.push({method:new URL(url).pathname.split('/').pop(),...JSON.parse(options.body)});
+    const method=new URL(url).pathname.split('/').pop();
+    const body=JSON.parse(options.body);
+    if (method==='answerCallbackQuery') {
+      acknowledgments.push(body);
+      return result(true);
+    }
+    deliveries.push({method,...body});
     return result({message_id:90});
   });
   const reply=(id,payload)=>webhook(env,{update_id:id,...payload}).then(r=>r.json());
@@ -446,7 +454,9 @@ test('one-time owner setup forwards to the chosen channel automatically and can 
   const chooser=message(123,'Select the channel',21);
   assert.deepEqual(await reply(2,{callback_query:{id:'stranger',from:{id:22},message:chooser,data}}),{ok:true});
   assert.equal((await control(env)).forward_chat,null);
-  await reply(3,{callback_query:{id:'owner',from:{id:21},message:chooser,data}});
+  const activated=await reply(3,{callback_query:{id:'owner',from:{id:21},message:chooser,data}});
+  assert.match(activated.text,/اتومات خپرول فعال شول/);
+  assert.deepEqual(acknowledgments,[{callback_query_id:'owner'}]);
   assert.equal((await control(env)).forward_chat,'-1001');
   const photo='forward-photo-'.repeat(7);
   const groupPost={...message(21,undefined),photo:[{file_id:photo}],caption:'Group news',forward_origin:{type:'hidden_user'}};

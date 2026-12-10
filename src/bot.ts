@@ -78,8 +78,12 @@ export async function webhook(request: Request,env: Env, onRelayQueued?:()=>void
       if (role(env,actor) === 'owner' && cb.message?.chat.type === 'private' && String(cb.message.chat.id) === actor &&
           await rate(env,'callback:' + actor,60,10)) {
         const [action,id] = (cb.data || '').split(':');
-        if (action==='fwdset') return await setForwardDestination(env,cb.message.chat.id,id??'');
-        if (action==='fwd') return await translateSelectedForward(env,cb.message,id);
+        if (action==='fwdset' || action==='fwd') {
+          // The chat reply and Telegram's inline-button acknowledgment are separate.
+          await telegram(env,'answerCallbackQuery',{callback_query_id:cb.id}).catch(() => {});
+          return action==='fwdset' ? await setForwardDestination(env,cb.message.chat.id,id??'') :
+            await translateSelectedForward(env,cb.message,id);
+        }
         const done = !!postId(id) && (action === 'post' ? await approve(env,actor,id) : action === 'join' ? await review(env,id,actor,'join_approve') : false);
         await telegram(env,'answerCallbackQuery',{callback_query_id:cb.id,text:done ? 'Approved' : 'Unavailable'});
       }
