@@ -6,9 +6,13 @@ import {send, telegram, TelegramError} from './telegram.ts';
 
 const language = {ps:'Pashto',fa:'Dari (Afghan Persian)',en:'English'};
 export async function aiText(env: Env, task: 'draft' | 'translate' | 'summary' | 'answer', input: string, lang: string, style = '') {
-  if (!env.AI || env.AI_ENABLED !== 'true' || !active(await control(env))) return null;
+  return (await aiResult(env,task,input,lang,style)).text;
+}
+
+export async function aiResult(env: Env, task: 'draft' | 'translate' | 'summary' | 'answer', input: string, lang: string, style = '')  : Promise<{text:string;error:null}|{text:null;error:'disabled'|'limit'|'invalid'|'service'}> {
+  if (!env.AI || env.AI_ENABLED !== 'true' || !active(await control(env))) return {text:null,error:'disabled'};
   const limit = Math.min(20, Math.max(0, Number(env.AI_DAILY_CALLS) || 0));
-  if (!limit || !await increment(env,'ai_calls',limit)) return null;
+  if (!limit || !await increment(env,'ai_calls',limit)) return {text:null,error:'limit'};
   try {
     const result = await env.AI.run('@cf/google/gemma-4-26b-a4b-it', {
       messages:[
@@ -17,11 +21,13 @@ export async function aiText(env: Env, task: 'draft' | 'translate' | 'summary' |
       ], max_completion_tokens:task==='translate'?1300:380, temperature:0.2,
     }) as {response?:unknown; choices?:{finish_reason?:string;message?:{content?:unknown;tool_calls?:unknown[]}}[]};
     const message = result?.choices?.[0]?.message;
-    if (message?.tool_calls?.length || (task==='translate' && result?.choices?.[0]?.finish_reason==='length')) return null;
-    return chars(message?.content ?? result?.response,3000) || null;
+    if (message?.tool_calls?.length || (task==='translate' && result?.choices?.[0]?.finish_reason==='length')) return {text:null,error:'invalid'};
+    const output=message?.content ?? result?.response;
+    if (typeof output!=='string' || !output.trim() || output.trim().length>3000) return {text:null,error:'invalid'};
+    return {text:output.trim(),error:null};
   } catch {
     await audit(env,'system','ai_fallback','Inference unavailable').catch(() => {});
-    return null;
+    return {text:null,error:'service'};
   }
 }
 

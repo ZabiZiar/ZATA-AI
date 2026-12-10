@@ -538,3 +538,15 @@ test('private status replies in Pashto with Kabul time and the actual pause stat
   assert.match(replies[1].text,/بیړنی تم: فعال دی/);
   assert.match(replies[1].text,/04:30:00/);
 });
+
+test('forward retries an invalid translation once within the daily cap',async()=>{
+  const env=fixture();
+  env.DB.raw.exec("INSERT INTO telegram_channels(id,title,connected,can_post) VALUES('-1001','News',1,1); UPDATE control SET forward_chat='-1001'");
+  let calls=0;
+  env.AI={async run(){return {response:++calls===1?'English only':'پښتو خبر'}}};
+  const forward=async n=>(await webhook(env,{update_id:n,message:{...message(21,'News '+n),forward_origin:{type:'hidden_user'}}})).json();
+  assert.match((await forward(1)).text,/کتار ته داخل شو/);
+  assert.match((await forward(2)).text,/حد پوره شو/);
+  assert.equal(calls,2);
+  assert.equal(env.DB.raw.prepare('SELECT COUNT(*) n FROM posts').get().n,1);
+});

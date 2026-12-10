@@ -1,6 +1,6 @@
 import {active, audit, chatId, control, hash, json, now, rate} from './core.ts';
 import type {Env} from './core.ts';
-import {aiText, createPost, normalizedPost, postText} from './content.ts';
+import {aiResult, createPost, normalizedPost, postText} from './content.ts';
 import type {Message} from './group.ts';
 import {captionFits,mediaRequest,messageMedia} from './media.ts';
 import {cleanPashtoTranslation,telegramPostText} from './telegram-text.ts';
@@ -95,8 +95,18 @@ async function translateForward(env:Env, message:Message, destination:string, au
   const existing=await env.DB.prepare('SELECT id FROM posts WHERE chat=? AND (fingerprint=? OR source=?)')
     .bind(channel.id,await hash(fingerprint),link).first();
   if (existing) return privateReply(owner,'دغه پوسټ له مخکې په دې چینل کې ثبت شوی دی.');
-  const translated=body ? cleanPashtoTranslation(await aiText(env,'translate',body,'ps')) : '';
-  if (translated===null) return privateReply(owner,'پښتو ژباړه اوس بشپړه نه شوه. لږ وروسته بیا هڅه وکړه.');
+  let translated='';
+  if (body) {
+    for (const style of ['', 'Translate the entire text into natural Afghan Pashto in Pashto script. Return only the translation.']) {
+      const result=await aiResult(env,'translate',body,'ps',style);
+      if (result.error==='disabled') return privateReply(owner,'ژباړه اوس بنده ده. د بوټ امستنې وګوره.');
+      if (result.error==='limit') return privateReply(owner,'د بوټ د نن ورځې د AI غوښتنو حد پوره شو. د کابل پر وخت د سهار له ۴:۳۰ وروسته پوسټ بیا Forward کړه.');
+      if (result.error==='service') return privateReply(owner,'د Cloudflare AI غوښتنه ناکامه شوه. لږ وروسته پوسټ بیا Forward کړه.');
+      translated=cleanPashtoTranslation(result.text)??'';
+      if (translated) break;
+    }
+    if (!translated) return privateReply(owner,'له دوو هڅو وروسته بوټ بشپړه پښتو ژباړه تایید نه کړه. پوسټ کتار ته داخل نه شو.');
+  }
   const tooLong=!!media && !captionFits(translated,link);
   const scheduled=automatic && !tooLong;
   const id=await createPost(env,channel.id,translated,link,media?.id??null,media?.kind??null,now(),
