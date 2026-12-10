@@ -6,6 +6,7 @@ import {joinRequest, manageGroup, review} from './group.ts';
 import type {Join,Message,User} from './group.ts';
 import {channelMembership,ingestChannelPost} from './relay.ts';
 import type {ChannelEvent} from './relay.ts';
+import {pickForwardDestination,translateSelectedForward} from './quick-forward.ts';
 import {send,telegram} from './telegram.ts';
 
 const help = '/dashboard · /status · /channels · /groups\n/schedule · /analytics · /pending · /security\n/backup · /pause · /resume · /settings · /help';
@@ -74,6 +75,7 @@ export async function webhook(request: Request,env: Env, onRelayQueued?:()=>void
       if (role(env,actor) === 'owner' && cb.message?.chat.type === 'private' && String(cb.message.chat.id) === actor &&
           await rate(env,'callback:' + actor,60,10)) {
         const [action,id] = (cb.data || '').split(':');
+        if (action==='fwd') return await translateSelectedForward(env,cb.message,id);
         const done = !!postId(id) && (action === 'post' ? await approve(env,actor,id) : action === 'join' ? await review(env,id,actor,'join_approve') : false);
         await telegram(env,'answerCallbackQuery',{callback_query_id:cb.id,text:done ? 'Approved' : 'Unavailable'});
       }
@@ -86,6 +88,8 @@ export async function webhook(request: Request,env: Env, onRelayQueued?:()=>void
       }
     } else if (update.channel_post) {
       if (await ingestChannelPost(env,update.channel_post)) onRelayQueued?.();
+    } else if (message?.chat?.type === 'private' && message.forward_origin) {
+      if (message.from?.id===message.chat.id && role(env,String(message.from.id))==='owner') return await pickForwardDestination(env,message);
     } else if (message?.chat?.type === 'private' && role(env,String(message.from?.id)) === 'owner' &&
       (message.photo?.length || message.document?.file_id) && await rate(env,'file-id:' + message.chat.id,60,6)) {
       const file = message.document?.file_id || message.photo?.at(-1)?.file_id;

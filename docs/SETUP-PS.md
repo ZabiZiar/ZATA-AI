@@ -83,3 +83,7 @@ node scripts/webhook.mjs https://zata-ai.YOUR-SUBDOMAIN.workers.dev
 4. بوټ یوازې له نښلولو وروسته نوي پوسټونه اخلي. لومړۍ ازموینه په خصوصي چینل کې وکړئ.
 
 [د Cloudflare Secrets رسمي لارښود](https://developers.cloudflare.com/workers/configuration/secrets/) · [Telegram Bot API](https://core.telegram.org/bots/api)
+
+### یو پوسټ مستقیم له Telegram څخه ژباړل
+
+هغه لیکلی پوسټ چې د ژباړې او بیا خپرولو اجازه یې لرئ، د Telegram د **Forward** په تڼۍ خپل ZATA AI بوټ ته په شخصي چټ کې واستوئ. بوټ به ستاسې د وصل شوو خپرولو چینلونو تڼۍ وښيي. مقصد وټاکئ، د پښتو ژباړې مخکتنه وګورئ او **خپور یې کړه** کېکاږئ. په سرچینه کې د بوټ ورزیاتولو ته اړتیا نشته. د اتومات AI ژباړې لپاره Workers AI باید فعال وي. د رسنیو یوازې لیکلی Caption ژباړل کېږي.

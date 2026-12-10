@@ -9,7 +9,11 @@ export type ChannelEvent = {
   from: User;
   new_chat_member:{status:string;can_post_messages?:boolean};
 };
-type ChannelMessage = Message & {has_protected_content?:boolean;forward_origin?:unknown};
+export function cleanPashtoTranslation(text:string|null) {
+  const clean=text?.replace(/(?:[a-z][a-z0-9+.-]*:\/\/|www\.|t\.me\/|@)\S+/gi,'')
+    .replace(/[\u202a-\u202e\u2066-\u2069]/g,'').trim();
+  return clean && /[پښټځڅګږڼېۍ]/u.test(clean) ? clean : null;
+}
 const safeTitle = (text:string) => text.replace(/https?:\/\/\S+|t\.me\/\S+|[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/gi,' ').trim().slice(0,100);
 
 export async function channelMembership(env:Env, event:ChannelEvent) {
@@ -77,7 +81,7 @@ export async function setRoute(env:Env, source:string, destination:string, enabl
   return changed(result);
 }
 
-export async function ingestChannelPost(env:Env, message:ChannelMessage) {
+export async function ingestChannelPost(env:Env, message:Message) {
   if (message.chat?.type!=='channel' || !Number.isSafeInteger(message.chat.id) ||
     !Number.isSafeInteger(message.message_id) || message.message_id<1 ||
     message.has_protected_content || message.forward_origin || message.from?.is_bot) return;
@@ -123,10 +127,8 @@ export async function translateOne(env:Env) {
   const code='telegram:'+job.route+':'+job.message;
   try {
     const translation=route ? await aiText(env,'translate',job.body,'ps') : null;
-    // Untrusted model output must contain Pashto script and cannot inject links into an automatic post.
-    const clean=translation?.replace(/(?:[a-z][a-z0-9+.-]*:\/\/|www\.|t\.me\/|@)\S+/gi,'')
-      .replace(/[\u202a-\u202e\u2066-\u2069]/g,'').trim();
-    if (route && clean && /[پښټځڅګږڼېۍ]/u.test(clean)) {
+    const clean=cleanPashtoTranslation(translation);
+    if (route && clean) {
       const current=await control(env);
       const auto=current?.mode==='auto' && active(current) && route.auto_publish===1;
       const link=route.username ? 'https://t.me/'+route.username+'/'+job.message : null;

@@ -303,3 +303,39 @@ test('owner can recover missing Telegram sources and destinations without a memb
   assert.equal(env.DB.raw.prepare("SELECT connected FROM telegram_channels WHERE id='-10012345001'").get().connected,0);
   assert.ok(calls.mock.calls.every(call=>/\/getChat(?:Member)?$/.test(String(call.arguments[0]))));
 });
+
+test('forwarded posts offer a private channel picker and stay drafts until the owner approves',async context=>{
+  const env=fixture();
+  env.AI={async run(_model,request){
+    assert.match(request.messages[1].content,/News from the source/);
+    return {choices:[{message:{content:'د سرچینې پښتو خبر'}}]};
+  }};
+  const requests=context.mock.method(globalThis,'fetch',async url=>{
+    assert.match(String(url),/answerCallbackQuery$/);
+    return result(true);
+  });
+  const forwarded={...message(21,'News from the source'),message_id:45,
+    forward_origin:{type:'channel',chat:{id:-1770,username:'NewsSource'},message_id:3}};
+  const picker=await (await webhook(env,{update_id:501,message:forwarded})).json();
+  assert.equal(picker.reply_parameters.message_id,45);
+  const callback=picker.reply_markup.inline_keyboard[0][0].callback_data;
+  assert.equal(callback,'fwd:-1001');
+  const reply=message(123,'Choose a channel',21);
+  const choice={...reply,reply_to_message:forwarded};
+  const stranger=await (await webhook(env,{update_id:502,callback_query:{id:'x',from:{id:22},message:choice,data:callback}})).json();
+  assert.deepEqual(stranger,{ok:true});
+  const preview=await (await webhook(env,{update_id:503,callback_query:{id:'y',from:{id:21},message:choice,data:callback}})).json();
+  assert.equal(preview.method,'sendMessage');
+  assert.match(preview.text,/پښتو/);
+  assert.match(preview.text,/https:\/\/t.me\/NewsSource\/3/);
+  assert.equal(env.DB.raw.prepare('SELECT state FROM posts').get().state,'draft');
+  const repeated=await (await webhook(env,{update_id:504,callback_query:{id:'z',from:{id:21},message:choice,data:callback}})).json();
+  assert.match(repeated.text,/ثبت شوی/);
+  assert.equal(env.DB.raw.prepare('SELECT COUNT(*) n FROM posts').get().n,1);
+  assert.equal(requests.mock.callCount(),0);
+  await webhook(env,{update_id:505,callback_query:{id:'w',from:{id:21},message:reply,data:preview.reply_markup.inline_keyboard[0][0].callback_data}});
+  assert.equal(env.DB.raw.prepare('SELECT state FROM posts').get().state,'scheduled');
+  assert.equal(requests.mock.callCount(),1);
+  const protectedReply=await (await webhook(env,{update_id:506,message:{...forwarded,has_protected_content:true}})).json();
+  assert.equal(protectedReply.reply_markup,undefined);
+});

@@ -6,6 +6,8 @@ import {send, telegram} from './telegram.ts';
 export interface User {id:number; is_bot?:boolean}
 export interface Message {
   chat:{id:number;type:string}; from?:User; sender_chat?:unknown; message_id:number;
+  forward_origin?:{type?:string;chat?:{id?:number;username?:string};message_id?:number};
+  has_protected_content?:boolean; reply_to_message?:Message;
   new_chat_members?:User[]; text?:string; caption?:string;
   photo?:{file_id:string}[]; document?:{file_id:string};
   entities?:{type:string;url?:string;offset:number;length:number}[];
