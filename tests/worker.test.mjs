@@ -565,9 +565,33 @@ test('queue pages show outstanding posts privately and exclude published posts',
   assert.equal(replies.length,0);
   await webhook(env,{update_id:2,message:message(21,'/queue')});
   assert.match(replies[0].text,/6 پوسټونه/);
-  assert.match(replies[0].text,/تر دې وخت وروسته/);
+  assert.match(replies[0].text,/په انتظار کې/);
+  assert.match(replies[0].text,/تر ټولو لومړنۍ ممکنه کتنه/);
   const data=replies[0].reply_markup.inline_keyboard[0].at(-1).callback_data;
   await webhook(env,{update_id:3,callback_query:{id:'next',message:message(123,'page',21),from:{id:21},data}});
   assert.match(replies.at(-1).text,/item 5/);
   assert.doesNotMatch(replies.at(-1).text,/item 6/);
+});
+
+test('queue distinguishes ready, waiting, sending, draft and uncertain posts',async context=>{
+  const env=fixture();
+  const replies=[];
+  context.mock.method(globalThis,'fetch',async(_url,options)=>{
+    replies.push(JSON.parse(options.body));
+    return result({message_id:1});
+  });
+  const time=now();
+  await createPost(env,'-1001','ready',null,null,null,time-60,'scheduled');
+  await createPost(env,'-1001','waiting',null,null,null,time+600,'scheduled');
+  await createPost(env,'-1001','draft',null,null,null,time,'draft');
+  await createPost(env,'-1001','sending',null,null,null,time,'scheduled');
+  await createPost(env,'-1001','uncertain',null,null,null,time,'scheduled');
+  env.DB.raw.exec("UPDATE posts SET state=body WHERE body IN ('sending','uncertain')");
+  await webhook(env,{update_id:1,message:message(21,'/queue')});
+  const text=replies[0].text;
+  assert.match(text,/sending\n[^\n]+\nحالت · 🔵 کار پرې روان دی/);
+  assert.match(text,/ready\n[^\n]+\nحالت · 🟢 خپرولو ته چمتو/);
+  assert.match(text,/waiting\n[^\n]+\nحالت · 🟡 په انتظار کې/);
+  assert.match(text,/uncertain\n[^\n]+\nحالت · ⚠️ رسېدل نامعلوم دي\nد خپرېدو وخت · وخت نه لري/);
+  assert.match(text,/draft\n[^\n]+\nحالت · 📝 تایید ته پاتې مسوده/);
 });

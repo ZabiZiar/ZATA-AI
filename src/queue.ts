@@ -6,13 +6,21 @@ const size=5;
 const clock=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kabul',dateStyle:'short',timeStyle:'short'});
 type Row={title:string;body:string;media_kind:string|null;state:string;blocked:number;earliest:number;total:number};
 function describe(row:Row,time:number) {
-  if (row.state==='sending') return 'لېږل کېږي';
-  if (row.state==='uncertain') return 'رسېدل یې تایید شوي نه دي';
-  if (row.state==='failed') return 'لېږل ناکام شول';
-  if (row.state==='draft') return 'مسوده · تایید ته پاتې';
-  if (row.blocked) return 'خپرول ځنډېدلي';
-  if (row.earliest>time) return 'تر دې وخت وروسته · '+clock.format(new Date(row.earliest*1000));
-  return 'خپرولو ته چمتو';
+  switch (row.state) {
+    case 'sending': return ['🔵 کار پرې روان دی','بوټ دا پوسټ Telegram ته لېږي.'];
+    case 'uncertain': return ['⚠️ رسېدل نامعلوم دي','وخت نه لري · Telegram د رسېدو تایید نه دی ورکړی.'];
+    case 'failed': return ['❌ لېږل ناکام شول','وخت نه لري · بیا مهالوېش ته اړتیا لري.'];
+    case 'draft': return ['📝 تایید ته پاتې مسوده','وخت نه لري · تر تایید وروسته مهالوېش کېږي.'];
+  }
+  if (row.blocked) return ['⏸ خپرول ځنډېدلي','وخت نه لري · د بوټ یا چینل امستنې خپرولو ته اجازه نه ورکوي.'];
+
+  // The periodic publisher runs on five-minute boundaries.
+  const nextCheck=Math.max(
+    (Math.floor(time/300)+1)*300,
+    Math.ceil(row.earliest/300)*300,
+  );
+  const label=row.earliest>time ? '🟡 په انتظار کې' : '🟢 خپرولو ته چمتو';
+  return [label,'تر ټولو لومړنۍ ممکنه کتنه · '+clock.format(new Date(nextCheck*1000))];
 }
 
 export async function showQueue(env:Env,chat:number,page=0,messageId?:number,previousText?:string) {
@@ -37,10 +45,18 @@ export async function showQueue(env:Env,chat:number,page=0,messageId?:number,pre
     const text=Array.from(row.body.replace(/\s+/g,' '));
     const preview=text.slice(0,140).join('')+(text.length>140?'…':'');
     const icon=row.media_kind==='video'?'🎬':row.media_kind==='photo'?'📷':row.media_kind?'📎':'';
-    return (page*size+i+1)+'. '+row.title+' · '+describe(row,time)+'\n'+icon+' '+preview;
+    const [status,timing]=describe(row,time);
+    return [
+      (page*size+i+1)+'. '+(preview || 'له متن پرته پوسټ')+(icon ? ' '+icon : ''),
+      'چینل · '+row.title,
+      'حالت · '+status,
+      'د خپرېدو وخت · '+timing,
+    ].join('\n');
   });
   const heading=total?'د خپرولو کتار · '+total+' پوسټونه\nپاڼه '+(page+1)+' / '+Math.ceil(total/size)+' · د کابل وخت':'د خپرولو کتار تش دی.';
-  const text=[heading,...lines].join('\n\n');
+  const note=rows.results.some(row=>row.state==='scheduled' && !row.blocked)
+    ? 'وخت اټکلي دی. مخکیني پوسټونه او د چینل وقفه یې ځنډولای شي.' : '';
+  const text=[heading,...lines,note].filter(Boolean).join('\n\n');
   const buttons=[];
   if (page) buttons.push({text:'مخکینۍ',callback_data:'queue:'+(page-1)});
   buttons.push({text:'تازه کول',callback_data:'queue:'+page});
