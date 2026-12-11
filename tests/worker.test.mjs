@@ -550,3 +550,24 @@ test('forward retries an invalid translation once within the daily cap',async()=
   assert.equal(calls,2);
   assert.equal(env.DB.raw.prepare('SELECT COUNT(*) n FROM posts').get().n,1);
 });
+
+test('queue pages show outstanding posts privately and exclude published posts',async context=>{
+  const env=fixture();
+  const replies=[];
+  context.mock.method(globalThis,'fetch',async(url,options)=>{
+    replies.push(JSON.parse(options.body));
+    return result({message_id:1});
+  });
+  const firstDue=now();
+  for(let n=0;n<7;n++) await createPost(env,'-1001','item '+n,null,null,null,firstDue+n,'scheduled');
+  env.DB.raw.exec("UPDATE posts SET state='published',published=unixepoch() WHERE body='item 6'");
+  await webhook(env,{update_id:1,message:message(99,'/queue')});
+  assert.equal(replies.length,0);
+  await webhook(env,{update_id:2,message:message(21,'/queue')});
+  assert.match(replies[0].text,/6 پوسټونه/);
+  assert.match(replies[0].text,/تر دې وخت وروسته/);
+  const data=replies[0].reply_markup.inline_keyboard[0].at(-1).callback_data;
+  await webhook(env,{update_id:3,callback_query:{id:'next',message:message(123,'page',21),from:{id:21},data}});
+  assert.match(replies.at(-1).text,/item 5/);
+  assert.doesNotMatch(replies.at(-1).text,/item 6/);
+});

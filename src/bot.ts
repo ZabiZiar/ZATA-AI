@@ -1,3 +1,4 @@
+import {showQueue} from './queue.ts';
 import {issueLink} from './auth.ts';
 import {approve} from './content.ts';
 import {audit, changed, control, day, json, now, postId, rate, readText, role, sameSecret, setPause} from './core.ts';
@@ -9,7 +10,7 @@ import type {ChannelEvent} from './relay.ts';
 import {forwardSetup,pickForwardDestination,setForwardDestination,translateSelectedForward} from './quick-forward.ts';
 import {send,telegram} from './telegram.ts';
 
-const help = '/dashboard · /status · /channels · /groups\n/schedule · /analytics · /pending · /security\n/backup · /pause · /resume · /settings · /help\n/forwardsetup · /forwardoff';
+const help = '/dashboard · /status · /channels · /groups\n/queue · /schedule · /analytics · /pending · /security\n/backup · /pause · /resume · /settings · /help\n/forwardsetup · /forwardoff';
 type Update = {update_id:number; message?:Message; chat_join_request?:Join;
   my_chat_member?:ChannelEvent; channel_post?:Parameters<typeof ingestChannelPost>[1];
   callback_query?:{id:string;from:User;message?:Message;data?:string}};
@@ -49,7 +50,7 @@ async function adminCommand(env: Env, message: Message, command: string) {
       'د کار ډول: '+(modes[state.mode]??'نامعلوم'),
       'بیړنی تم: '+(state.paused ? 'فعال دی' : 'غیرفعال دی'),
       'د مهال‌وېش وروستۍ کتنه (د کابل وخت): '+(state.heartbeat ? kabulTime(state.heartbeat) : 'لا نه ده ثبت شوې'),
-    ].join('\n'));
+    ].join('\n'),{reply_markup:{inline_keyboard:[[{text:'د خپرولو کتار',callback_data:'queue:0'}]]}});
   } else if (command === '/groups' || command === '/channels') {
     const rows = await env.DB.prepare('SELECT title,id FROM chats WHERE kind=? ORDER BY title LIMIT 20').bind(command === '/groups' ? 'group' : 'channel').all<{title:string;id:string}>();
     await reply(rows.results.map(x=>x.title + ' · ' + x.id).join('\n') || 'No configured chats.');
@@ -58,9 +59,8 @@ async function adminCommand(env: Env, message: Message, command: string) {
     const pending = await env.DB.prepare("SELECT COUNT(*) n FROM moderation WHERE state='review'").first<number>('n');
     const keyboard = permission === 'owner' && draft ? {reply_markup:{inline_keyboard:[[{text:'Approve scheduling',callback_data:'post:' + draft.id}]]}} : {};
     await reply((draft ? draft.body : 'No drafts.') + '\n\nModeration reviews: ' + pending,keyboard);
-  } else if (command === '/schedule') {
-    const rows = await env.DB.prepare("SELECT due,body FROM posts WHERE state='scheduled' ORDER BY due LIMIT 5").all<{due:number;body:string}>();
-    await reply(rows.results.map(p=>new Date(p.due*1000).toISOString()+' · '+p.body.slice(0,100)).join('\n') || 'No scheduled posts.');
+  } else if (command === '/schedule' || command === '/queue') {
+    await showQueue(env,message.chat.id);
   } else if (command === '/analytics') {
     const rows = await env.DB.prepare('SELECT key,value FROM daily WHERE day=? ORDER BY key').bind(day()).all<{key:string;value:number}>();
     await reply(rows.results.map(r=>r.key + ': ' + r.value).join('\n') || 'No recorded activity today.');
@@ -88,9 +88,15 @@ export async function webhook(request: Request,env: Env, onRelayQueued?:()=>void
     const message = update.message;
     if (cb) {
       const actor = String(cb.from?.id);
-      if (role(env,actor) === 'owner' && cb.message?.chat.type === 'private' && String(cb.message.chat.id) === actor &&
+      if (role(env,actor) && cb.message?.chat.type === 'private' && String(cb.message.chat.id) === actor &&
           await rate(env,'callback:' + actor,60,10)) {
         const [action,id] = (cb.data || '').split(':');
+        if (action==='queue' && /^\d{1,7}$/.test(id)) {
+          await telegram(env,'answerCallbackQuery',{callback_query_id:cb.id}).catch(()=>{});
+          await showQueue(env,cb.message.chat.id,Number(id),cb.message.message_id,cb.message.text);
+          return json({ok:true});
+        }
+        if (role(env,actor)!=='owner') return json({ok:true});
         if (action==='fwdset' || action==='fwd') {
           // The chat reply and Telegram's inline-button acknowledgment are separate.
           await telegram(env,'answerCallbackQuery',{callback_query_id:cb.id}).catch(() => {});
