@@ -4,7 +4,7 @@ import {send,telegram} from './telegram.ts';
 
 const size=5;
 const clock=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kabul',dateStyle:'short',timeStyle:'short'});
-type Row={title:string;body:string;media_kind:string|null;state:string;blocked:number;earliest:number;total:number};
+type Row={title:string;body:string;media_kind:string|null;state:string;blocked:number;forward_auto:number;earliest:number;total:number};
 function describe(row:Row,time:number) {
   switch (row.state) {
     case 'sending': return ['🔵 کار پرې روان دی','بوټ دا پوسټ Telegram ته لېږي.'];
@@ -19,14 +19,18 @@ function describe(row:Row,time:number) {
     (Math.floor(time/300)+1)*300,
     Math.ceil(row.earliest/300)*300,
   );
+  if (row.forward_auto && row.earliest<=time) {
+    return ['🟢 خپرولو ته چمتو','بوټ یې سمدستي لېږي. که په کتار کې پاتې شي، بله کتنه · '+clock.format(new Date(nextCheck*1000))];
+  }
   const label=row.earliest>time ? '🟡 په انتظار کې' : '🟢 خپرولو ته چمتو';
   return [label,'تر ټولو لومړنۍ ممکنه کتنه · '+clock.format(new Date(nextCheck*1000))];
 }
 
 export async function showQueue(env:Env,chat:number,page=0,messageId?:number,previousText?:string) {
-  const rows=await env.DB.prepare(`SELECT c.title,substr(p.body,1,141) body,p.media_kind,p.state,
+  const rows=await env.DB.prepare(`SELECT c.title,substr(p.body,1,141) body,p.media_kind,p.state,p.forward_auto,
     COUNT(*) OVER() total,
-    MAX(p.due,COALESCE((SELECT MAX(prev.published) FROM posts prev WHERE prev.chat=p.chat),0)+c.frequency) earliest,
+    CASE WHEN p.forward_auto=1 THEN p.due ELSE
+      MAX(p.due,COALESCE((SELECT MAX(prev.published) FROM posts prev WHERE prev.chat=p.chat),0)+c.frequency) END earliest,
     (a.paused=1 OR a.mode='safe' OR (p.forward_auto=1 AND
       (a.mode='manual' OR a.forward_chat IS NOT p.chat OR NOT EXISTS
        (SELECT 1 FROM telegram_channels t WHERE t.id=p.chat AND t.connected=1 AND t.can_post=1)))

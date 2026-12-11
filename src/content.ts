@@ -63,7 +63,7 @@ export function postText(post: Pick<Post,'body'|'source'|'media'>) {
 }
 
 export async function publishOne(env: Env, postId: string | null = null) {
-  // The write lock serializes competing claims. Only one dispatch is in flight globally.
+  // An atomic claim prevents duplicate sends. Direct forwards can dispatch concurrently.
   const time = now();
   await env.DB.prepare("UPDATE posts SET state='uncertain',error='review Telegram before retrying' WHERE state='sending' AND updated<?")
     .bind(time-90).run();
@@ -76,10 +76,11 @@ export async function publishOne(env: Env, postId: string | null = null) {
       AND (p.forward_auto=0 OR EXISTS(
         SELECT 1 FROM control a JOIN telegram_channels t ON t.id=a.forward_chat
         WHERE a.forward_chat=p.chat AND a.mode IN ('semi','auto') AND t.connected=1 AND t.can_post=1))
-      AND NOT EXISTS(
-        SELECT 1 FROM posts prev WHERE prev.chat=p.chat AND prev.published>?-c.frequency)
+      AND (p.forward_auto=1 OR (
+        NOT EXISTS(SELECT 1 FROM posts WHERE state='sending')
+        AND NOT EXISTS(SELECT 1 FROM posts prev WHERE prev.chat=p.chat AND prev.published>?-c.frequency)
+      ))
       ORDER BY p.due LIMIT 1)
-    AND NOT EXISTS(SELECT 1 FROM posts WHERE state='sending')
     AND EXISTS(SELECT 1 FROM control WHERE id=1 AND paused=0 AND mode!='safe')
     RETURNING *`).bind(time,postId,postId,time,time).first<Post>();
   if (!post) return;

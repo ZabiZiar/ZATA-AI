@@ -595,3 +595,21 @@ test('queue distinguishes ready, waiting, sending, draft and uncertain posts',as
   assert.match(text,/uncertain\n[^\n]+\nحالت · ⚠️ رسېدل نامعلوم دي\nد خپرېدو وخت · وخت نه لري/);
   assert.match(text,/draft\n[^\n]+\nحالت · 📝 تایید ته پاتې مسوده/);
 });
+
+test('direct forwards dispatch immediately despite recent posts and a concurrent send',async context=>{
+  const env=fixture();
+  env.DB.raw.exec("INSERT INTO telegram_channels(id,title,connected,can_post) VALUES('-1001','News',1,1); UPDATE control SET forward_chat='-1001'");
+  const time=now();
+  const older=await createPost(env,'-1001','old',null,null,null,time,'scheduled');
+  const regular=await createPost(env,'-1001','regular',null,null,null,time,'scheduled');
+  const sending=await createPost(env,'-1001','sending',null,null,null,time,'scheduled');
+  const direct=await createPost(env,'-1001','direct',null,null,null,time,'scheduled',undefined,null,true);
+  env.DB.raw.prepare("UPDATE posts SET state='published',published=? WHERE id=?").run(time,older);
+  env.DB.raw.prepare("UPDATE posts SET state='sending' WHERE id=?").run(sending);
+  const fetchMock=context.mock.method(globalThis,'fetch',async()=>result({message_id:123}));
+  await Promise.all([publishOne(env,direct),publishOne(env,direct)]);
+  await publishOne(env,regular);
+  assert.equal(fetchMock.mock.callCount(),1);
+  assert.equal(env.DB.raw.prepare('SELECT state FROM posts WHERE id=?').get(direct).state,'published');
+  assert.equal(env.DB.raw.prepare('SELECT state FROM posts WHERE id=?').get(regular).state,'scheduled');
+});
